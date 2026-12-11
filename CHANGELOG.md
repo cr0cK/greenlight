@@ -5,6 +5,13 @@ All notable changes to Greenlight are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html), and release-please writes new
 entries from [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [1.5.2](https://github.com/cr0cK/greenlight/compare/v1.5.1...v1.5.2) (2026-12-11)
+
+
+### Fixed
+
+* read claude /usage lines that carry a "day N of 7" segment ([#96](https://github.com/cr0cK/greenlight/issues/96)) ([e798938](https://github.com/cr0cK/greenlight/commit/e79893821b8db1173f7c18d262fb2f9795252fa4))
+
 ## [1.5.1](https://github.com/cr0cK/greenlight/compare/v1.5.0...v1.5.1) (2026-11-26)
 
 
