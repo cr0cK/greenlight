@@ -98,6 +98,17 @@ test('reads the subscription windows of claude /usage', () => {
         'Current week (all models): 50% used · resets Nov 16, 6:59am (Europe/Paris)\n' +
         'Current session: 38% used · resets 3pm (Europe/Paris)'), NOW);
     assert.deepEqual(swapped.windows.map(window => window.slot), ['session', 'week']);
+
+    // Since December 2026 the week line has a `· day N of 7` segment before its reset.
+    const withDay = parseClaudeUsage(claudeAnswer(SUBSCRIPTION +
+        'Current week (all models): 67% used · day 5 of 7 · resets Nov 16, 6:59am (Europe/Paris)\n' +
+        'Current week (Fable): 2% used · resets Nov 16, 6:59am (Europe/Paris)'), NOW);
+    assert.deepEqual(withDay.windows, [{slot: 'week', label: 'Week', usedPercent: 67,
+        durationSeconds: 604800, resetsAt: Date.UTC(2026, 10, 16, 5, 59) / 1000}]);
+    const dayWithoutReset = parseClaudeUsage(claudeAnswer(SUBSCRIPTION +
+        'Current week (all models): 67% used · day 5 of 7'), NOW);
+    assert.deepEqual(dayWithoutReset.windows.map(window => [window.usedPercent, window.resetsAt]),
+        [[67, null]]);
 });
 
 test('tells an unusable claude from a transient failure', () => {
