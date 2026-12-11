@@ -245,9 +245,10 @@ export function parseClaudeRun({stdout, exitCode, signal}, now, command = 'claud
         return unavailable(MESSAGES.claudeNotSubscribed(command));
 
     const found = new Map();
+    // Extra `· ...` segments, such as `· day 5 of 7`, may sit between the percentage and the reset.
     const patterns = [
-        ['session', /^Current session:\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets (.+))?$/, SESSION],
-        ['week', /^Current week \(all models\):\s*(\d+(?:\.\d+)?)% used(?:\s*·\s*resets (.+))?$/, WEEK],
+        ['session', /^Current session:\s*(\d+(?:\.\d+)?)% used(?:\s*·(?!\s*resets )[^·]*)*(?:\s*·\s*resets (.+))?$/, SESSION],
+        ['week', /^Current week \(all models\):\s*(\d+(?:\.\d+)?)% used(?:\s*·(?!\s*resets )[^·]*)*(?:\s*·\s*resets (.+))?$/, WEEK],
     ];
     for (const line of text.split('\n').map(candidate => candidate.trim())) {
         for (const [slot, pattern, duration] of patterns) {
