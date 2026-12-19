@@ -5,6 +5,13 @@ All notable changes to Greenlight are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html), and release-please writes new
 entries from [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [1.6.0](https://github.com/cr0cK/greenlight/compare/v1.5.2...v1.6.0) (2026-12-19)
+
+
+### Added
+
+* support GNOME Shell 51 ([#100](https://github.com/cr0cK/greenlight/issues/100)) ([3edd16c](https://github.com/cr0cK/greenlight/commit/3edd16cd78fad09873ba55498e6da69db7fbc3e0))
+
 ## [1.5.2](https://github.com/cr0cK/greenlight/compare/v1.5.1...v1.5.2) (2026-12-11)
 
 
