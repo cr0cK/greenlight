@@ -295,6 +295,14 @@ function wrapLabel(label) {
  * A static row with an icon and wrapped text, for errors and warnings under Refresh now. An
  * optional detail, such as gh's own error line, goes dimmed under the text.
  */
+/**
+ * Gives an actor and its children the hand cursor on GNOME Shell 50 and later, where cursors belong
+ * to actors and Meta.Display.set_cursor() is gone. On 49 it does nothing.
+ */
+function setPointerCursorType(actor) {
+    actor.set_cursor_type?.(Clutter.CursorType.POINTER);
+}
+
 function createNoticeItem(iconName, color, text, detail = null) {
     const item = new PopupMenu.PopupBaseMenuItem({activate: false, hover: false, can_focus: false});
     item.add_child(new St.Icon({
@@ -303,7 +311,7 @@ function createNoticeItem(iconName, color, text, detail = null) {
         style: 'color: ' + color + ';',
         y_align: Clutter.ActorAlign.START,
     }));
-    const box = new St.BoxLayout({vertical: true, x_expand: true, style: 'spacing: 2px;'});
+    const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true, style: 'spacing: 2px;'});
     const label = new St.Label({text, style: 'max-width: 34em;'});
     wrapLabel(label);
     box.add_child(label);
@@ -1925,13 +1933,14 @@ export default class GreenlightExtension extends Extension {
         });
         // Clicks land on the content box, never on the scrollbar, so scrolling stays safe.
         const box = new St.BoxLayout({
-            vertical: true,
+            orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
             reactive: true,
             track_hover: true,
             style: 'spacing: 6px; padding: 10px 12px;',
         });
         box.accessible_name = 'Open ' + state.suggestion.repository + ' #' + state.suggestion.number;
+        setPointerCursorType(box);
         box.connect('notify::hover', () => {
             scrollView.style = previewStyle(box.hover);
             this._setPointerCursor(box.hover);
@@ -2053,7 +2062,7 @@ export default class GreenlightExtension extends Extension {
 
     /** Lays out parsed Markdown blocks with GitHub-like spacing and structure. */
     _createMarkdownBody(blocks) {
-        const body = new St.BoxLayout({vertical: true, style: 'spacing: 6px; padding-top: 6px;'});
+        const body = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, style: 'spacing: 6px; padding-top: 6px;'});
         if (blocks.length === 0)
             body.add_child(createDimLabel('No description.'));
 
@@ -2094,7 +2103,7 @@ export default class GreenlightExtension extends Extension {
             } else if (block.type === 'quote') {
                 const color = QUOTE_COLORS[block.alert] ?? 'rgba(127, 127, 127, 0.5)';
                 const quote = new St.BoxLayout({
-                    vertical: true,
+                    orientation: Clutter.Orientation.VERTICAL,
                     style: 'spacing: 2px; padding-left: 10px; border-left: 3px solid ' + color + ';',
                 });
                 if (block.title) {
@@ -2115,7 +2124,7 @@ export default class GreenlightExtension extends Extension {
                 }));
             } else if (block.type === 'table') {
                 const table = new St.BoxLayout({
-                    vertical: true,
+                    orientation: Clutter.Orientation.VERTICAL,
                     style: 'border: 1px solid rgba(127, 127, 127, 0.3); border-radius: 6px;',
                 });
                 block.rows.forEach((cells, rowIndex) => {
@@ -2175,8 +2184,9 @@ export default class GreenlightExtension extends Extension {
         return label;
     }
 
+    /** Sets the global cursor on GNOME Shell 49; from 50 on, setPointerCursorType covers it. */
     _setPointerCursor(pointer) {
-        if (Boolean(this._pointerCursor) === pointer)
+        if (!global.display.set_cursor || Boolean(this._pointerCursor) === pointer)
             return;
         this._pointerCursor = pointer;
         global.display.set_cursor(pointer ? Meta.Cursor.POINTER : Meta.Cursor.DEFAULT);
@@ -2184,7 +2194,7 @@ export default class GreenlightExtension extends Extension {
 
     /** Renders checks as a proportional bar followed by the names of failing checks. */
     _createCheckSummary(checks) {
-        const container = new St.BoxLayout({vertical: true, style: 'spacing: 3px;'});
+        const container = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, style: 'spacing: 3px;'});
         if (checks.total === 0) {
             container.add_child(createDimLabel('No CI checks'));
             return container;
@@ -2365,7 +2375,7 @@ export default class GreenlightExtension extends Extension {
         item.add_child(icon);
 
         const content = new St.BoxLayout({
-            vertical: true,
+            orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
             style: 'spacing: 3px;',
@@ -2493,6 +2503,7 @@ export default class GreenlightExtension extends Extension {
         this._pullRequestItems.push(item);
         item.connect('key-focus-in', () => ensureActorVisibleInScrollView(this._contentScrollView, item));
         // Hover covers the row's children, so the open icon gets the pointer cursor too.
+        setPointerCursorType(item);
         item.connect('notify::hover', () => this._setPointerCursor(item.hover));
         item.connect('destroy', () => {
             if (item.hover)
@@ -2509,7 +2520,7 @@ export default class GreenlightExtension extends Extension {
                 open = event.get_key_symbol() !== Clutter.KEY_space;
             } else {
                 const now = GLib.get_monotonic_time();
-                const doubleClickUs = Clutter.Settings.get_default().double_click_time * 1000;
+                const doubleClickUs = global.stage.context.get_settings().double_click_time * 1000;
                 open = now - lastClickTime <= doubleClickUs;
                 lastClickTime = open ? 0 : now;
                 this._previewRevealTime = now + doubleClickUs;

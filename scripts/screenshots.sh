@@ -57,7 +57,7 @@ glib-compile-schemas "$GSETTINGS_SCHEMA_DIR"
 # Eval and Screenshot refuse callers outside unsafe mode; this throwaway extension enables it.
 cat > "$EXTENSIONS/unsafe@screenshots/metadata.json" <<'JSON'
 {"uuid": "unsafe@screenshots", "name": "Unsafe mode", "description": "Screenshots only",
- "shell-version": ["49", "50"]}
+ "shell-version": ["49", "50", "51"]}
 JSON
 cat > "$EXTENSIONS/unsafe@screenshots/extension.js" <<'JS'
 export default class {
@@ -202,7 +202,7 @@ capture_window preferences.png
 # keys of one call are held together, then released in reverse order.
 press_keys() {
     shell_eval "const Clutter = imports.gi.Clutter;
-        globalThis.__keyboard ??= Clutter.get_default_backend().get_default_seat()
+        globalThis.__keyboard ??= global.stage.context.get_backend().get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         const time = () => global.get_current_time() * 1000;
         for (const key of [$1]) globalThis.__keyboard.notify_keyval(time(), key, Clutter.KeyState.PRESSED);

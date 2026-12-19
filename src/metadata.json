@@ -4,7 +4,8 @@
   "description": "Your pull requests and your coding agents' quotas in the top bar: CI and review status, a notification when checks pass, Claude, Codex, and Gemini quota gauges with a pace mark, and quick open with previews.",
   "shell-version": [
     "49",
-    "50"
+    "50",
+    "51"
   ],
   "url": "https://github.com/cr0cK/greenlight",
   "settings-schema": "org.gnome.shell.extensions.greenlight",

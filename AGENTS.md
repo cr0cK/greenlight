@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for AI agents working on Greenlight, a GNOME Shell 49 and 50 extension that monitors GitHub pull
+Guidance for AI agents working on Greenlight, a GNOME Shell 49, 50, and 51 extension that monitors GitHub pull
 requests through the `gh` CLI. Read CONTRIBUTING.md for the human workflow; this file holds what
 the code does not tell you.
 
@@ -82,6 +82,10 @@ devkit shows its own monitor, and the panel would land on an invisible one.
 
 ## GJS, St, and Clutter pitfalls already hit here
 
+- `St.BoxLayout` has no `vertical` property in GNOME Shell 51: constructing one with it throws.
+  Use `orientation: Clutter.Orientation.VERTICAL`, which 49 and 50 have too.
+- `Clutter.get_default_backend()` is gone in 51: use `global.stage.context.get_backend()` (the
+  harness too).
 - `Gio.Cancellable.connect(callback)` is `g_cancellable_connect`, not a signal connect. Do not
   pass a signal name.
 - `GSettings.delay()` is permanent: the object stays in delay-apply mode after `apply()`, and
