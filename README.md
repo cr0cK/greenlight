@@ -34,7 +34,7 @@ dashboard, and it stores no token.
 
 ## Requirements
 
-- GNOME Shell 49 or 50
+- GNOME Shell 49, 50 or 51
 - GitHub CLI (gh), authenticated for the account and host you want to monitor
 - Optional, for routines: systemd user timers (`systemctl --user list-timers`)
 - Optional, for agent quotas: Claude Code on a Claude subscription, the Codex CLI signed in with ChatGPT, and/or the Antigravity CLI (`agy`) signed in with Google

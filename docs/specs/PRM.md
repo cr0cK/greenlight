@@ -17,7 +17,7 @@ specifications and the parts of v1.2 on labels, owners, and errors, as the produ
 
 ## Environment
 
-- GNOME Shell 49 or 50. Earlier versions are out of scope.
+- GNOME Shell 49, 50 or 51. Earlier versions are out of scope.
 - The GitHub CLI (`gh`) must be installed and authenticated. Searches and check reads follow the
   account and host of the active `gh` configuration. GraphQL requests (the owner check below,
   and QOP's lookups and previews) pass `--hostname github.com`, so an inherited `GH_HOST` cannot

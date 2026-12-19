@@ -303,7 +303,7 @@ function createNoticeItem(iconName, color, text, detail = null) {
         style: 'color: ' + color + ';',
         y_align: Clutter.ActorAlign.START,
     }));
-    const box = new St.BoxLayout({vertical: true, x_expand: true, style: 'spacing: 2px;'});
+    const box = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, x_expand: true, style: 'spacing: 2px;'});
     const label = new St.Label({text, style: 'max-width: 34em;'});
     wrapLabel(label);
     box.add_child(label);
@@ -1925,7 +1925,7 @@ export default class GreenlightExtension extends Extension {
         });
         // Clicks land on the content box, never on the scrollbar, so scrolling stays safe.
         const box = new St.BoxLayout({
-            vertical: true,
+            orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
             reactive: true,
             track_hover: true,
@@ -2053,7 +2053,7 @@ export default class GreenlightExtension extends Extension {
 
     /** Lays out parsed Markdown blocks with GitHub-like spacing and structure. */
     _createMarkdownBody(blocks) {
-        const body = new St.BoxLayout({vertical: true, style: 'spacing: 6px; padding-top: 6px;'});
+        const body = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, style: 'spacing: 6px; padding-top: 6px;'});
         if (blocks.length === 0)
             body.add_child(createDimLabel('No description.'));
 
@@ -2094,7 +2094,7 @@ export default class GreenlightExtension extends Extension {
             } else if (block.type === 'quote') {
                 const color = QUOTE_COLORS[block.alert] ?? 'rgba(127, 127, 127, 0.5)';
                 const quote = new St.BoxLayout({
-                    vertical: true,
+                    orientation: Clutter.Orientation.VERTICAL,
                     style: 'spacing: 2px; padding-left: 10px; border-left: 3px solid ' + color + ';',
                 });
                 if (block.title) {
@@ -2115,7 +2115,7 @@ export default class GreenlightExtension extends Extension {
                 }));
             } else if (block.type === 'table') {
                 const table = new St.BoxLayout({
-                    vertical: true,
+                    orientation: Clutter.Orientation.VERTICAL,
                     style: 'border: 1px solid rgba(127, 127, 127, 0.3); border-radius: 6px;',
                 });
                 block.rows.forEach((cells, rowIndex) => {
@@ -2184,7 +2184,7 @@ export default class GreenlightExtension extends Extension {
 
     /** Renders checks as a proportional bar followed by the names of failing checks. */
     _createCheckSummary(checks) {
-        const container = new St.BoxLayout({vertical: true, style: 'spacing: 3px;'});
+        const container = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL, style: 'spacing: 3px;'});
         if (checks.total === 0) {
             container.add_child(createDimLabel('No CI checks'));
             return container;
@@ -2365,7 +2365,7 @@ export default class GreenlightExtension extends Extension {
         item.add_child(icon);
 
         const content = new St.BoxLayout({
-            vertical: true,
+            orientation: Clutter.Orientation.VERTICAL,
             x_expand: true,
             y_align: Clutter.ActorAlign.CENTER,
             style: 'spacing: 3px;',
