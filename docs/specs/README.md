@@ -15,6 +15,16 @@ rules lists its version in the earlier one's `amended`. Mockups are in [`mockups
   one minor version, and its `version` is that series, vX.Y.
 - **Commits and PR titles**: Conventional Commits, squash-merged, so the PR title is the commit
   release-please reads. A spec PR is `docs:`, a plan PR is usually `feat:`.
+- **Design**: a GNOME Shell extension, with two toolkits and no stylesheet: colors and sizes are in
+  the code.
+  - The panel and its menu use St and Clutter. Their components are the `create…` functions of
+    `src/extension.js` (such as `createDimLabel` and `_createRoutineItem`), over GNOME Shell's
+    `PopupMenu` items. St reads a subset of CSS: no flex and no grid, the layout comes from boxes.
+    AGENTS.md lists the pitfalls already hit.
+  - The preferences use GTK 4 and Adwaita, in `src/prefs.js`: the stock `Adw` rows, groups, and
+    banner, with no custom CSS beyond GTK's own style classes.
+  - `scripts/screenshots.sh` renders both in a real GNOME Shell with fictional data. That is the
+    reference for how a change looks; an HTML mockup only approximates it.
 - **Checks**: `npm run lint` and `make check`. A user-visible change is verified in a headless
   GNOME Shell as AGENTS.md describes, with screenshots and the shell log free of `JS ERROR`. A
   change to the menu or the preferences window regenerates `docs/screenshots/` with
@@ -44,3 +54,5 @@ rules lists its version in the earlier one's `amended`. Mockups are in [`mockups
   notifications, and a red dot on the panel icon; tracking issue #59.
 - [`CAG`](CAG.md) (2026-11-24): custom agent commands (a wrapper on another subscription) whose
   quota Greenlight reads as Claude, Codex, or Antigravity; tracking issue #61.
+- [`RTN2`](RTN2.md) (2026-12-23): every routine shown by default, with a switch per timer to hide it
+  and one to turn the section off, and failed routines first in the menu; tracking issue #105.
