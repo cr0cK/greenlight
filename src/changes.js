@@ -4,7 +4,7 @@
 
 import {sameCustomAgents, writeCustomAgents} from './customagents.js';
 import {ownerFiltersToSave, sameOwnerFilters} from './filters.js';
-import {normalizeWatched, sameWatched} from './routines.js';
+import {normalizeHidden, sameHidden} from './routines.js';
 
 export const PULL_REQUESTS_TAB = 'Pull requests';
 export const AGENTS_TAB = 'Agents';
@@ -58,6 +58,13 @@ export function bannerTitle(tabs) {
     return 'Unsaved changes in ' + tabs.slice(0, -1).join(', ') + ', and ' + tabs.at(-1);
 }
 
+/** Timer switches arrive as [unit, active] pairs, or null until systemd answers. */
+export function hiddenFromSwitches(stored, switches) {
+    if (switches === null)
+        return stored;
+    return switches.filter(([, active]) => !active).map(([unit]) => unit);
+}
+
 const sameLogins = (first, second) =>
     first.length === second.length &&
     first.every((login, index) => login.toLowerCase() === second[index].toLowerCase());
@@ -65,12 +72,13 @@ const sameLogins = (first, second) =>
 /**
  * Compares the values the window shows with their baselines. Both have the same shape:
  * `{author, refreshInterval, shortcut, owners, ownerOrder, switches, customAgents, quotaInterval,
- * threshold, routines}`, where `owners` lists the owners as `owner-filters` stores them,
+ * threshold, routinesEnabled, hiddenRoutines}`, where `owners` lists the owners as stored,
  * `ownerOrder` the logins in block order, `switches` maps each built-in provider's setting key to
  * its switch, `customAgents` lists the custom agents as `custom-agents` stores them (one list,
- * compared as a whole), and `routines` lists the timer units switched on, in any order. `pending` holds the
- * keys of the pending normalizations, written whether or not they changed. `storedOwners` is what
- * `owner-filters` holds now: owners that match it are not written again.
+ * compared as a whole), `routinesEnabled` is Show routines, and `hiddenRoutines` lists the timer
+ * units switched off, in any order. `pending` holds the keys of the pending normalizations,
+ * written whether or not they changed. `storedOwners` is what `owner-filters` holds now. Owners
+ * that match it are not written again.
  *
  * Returns `{tabs, writes, invalidShortcut}`: the tabs with changes in tab order, the `{key,
  * value}` to write in write order, and whether the shortcut is an invalid text, which stops the
@@ -99,8 +107,10 @@ export function planChanges(shown, baseline, pending, storedOwners) {
         writeCustomAgents(shown.customAgents));
     add(AGENTS_TAB, 'agent-quota-interval', shown.quotaInterval !== baseline.quotaInterval, shown.quotaInterval);
     add(AGENTS_TAB, 'agent-quota-threshold', shown.threshold !== baseline.threshold, shown.threshold);
-    add(ROUTINES_TAB, 'watched-routines', !sameWatched(shown.routines, baseline.routines),
-        normalizeWatched(shown.routines));
+    add(ROUTINES_TAB, 'routines-enabled', shown.routinesEnabled !== baseline.routinesEnabled,
+        shown.routinesEnabled);
+    add(ROUTINES_TAB, 'hidden-routines', !sameHidden(shown.hiddenRoutines, baseline.hiddenRoutines),
+        normalizeHidden(shown.hiddenRoutines));
 
     // An invalid text stops the save, even a stored one the window opened clean with.
     const invalidShortcut = shown.shortcut.kind === 'invalid';

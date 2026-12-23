@@ -300,7 +300,7 @@ test('the cache drops the readings and periods of an agent that is not listed an
 const opened = () => ({
     author: '@me', refreshInterval: 120, shortcut: {kind: 'blank'}, owners: [], ownerOrder: [],
     switches: {'claude-quota-enabled': true}, customAgents: [agent('claude-work'), agent('codex-team', 'codex')],
-    quotaInterval: 60, threshold: 80, routines: [],
+    quotaInterval: 60, threshold: 80, routinesEnabled: true, hiddenRoutines: [],
 });
 const plan = (shown, pending = new Set()) => planChanges(shown, opened(), pending, []);
 

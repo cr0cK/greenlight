@@ -212,17 +212,42 @@ export function sortRoutines(routines) {
         first.name < second.name ? -1 : first.name > second.name ? 1 : 0);
 }
 
+/** Keep each row in its opening group until it leaves the menu, even if its state changes. */
+export function orderMenuRoutines(routines, previous) {
+    const groups = new Map();
+    const failed = [];
+    const others = [];
+    for (const routine of sortRoutines(routines)) {
+        const first = previous.get(routine.unit) ?? (routine.state === 'failed');
+        groups.set(routine.unit, first);
+        (first ? failed : others).push(routine);
+    }
+    return {ordered: [...failed, ...others], groups};
+}
+
 /** The timer unit names of a stored list, sorted, each once; anything else is dropped. */
-export function normalizeWatched(names) {
+export function normalizeHidden(names) {
     return [...new Set(names.filter(name => typeof name === 'string' && name.endsWith(TIMER_SUFFIX)))]
         .sort((first, second) => first < second ? -1 : first > second ? 1 : 0);
 }
 
 /** Whether two lists of timer units name the same set, whatever the order. */
-export function sameWatched(first, second) {
+export function sameHidden(first, second) {
     const names = new Set(first);
     const others = new Set(second);
     return names.size === others.size && [...names].every(name => others.has(name));
+}
+
+/** Filter the timer list before attaching listeners or reading any properties. */
+export function shouldReadTimer(unit, loadState, hidden) {
+    return loadState === 'loaded' && !hidden.includes(unit);
+}
+
+/** New timers can appear at any time. Jobs only matter for timers and services already known. */
+export function relevantManagerSignal(signal, unit, hidden, serviceOf) {
+    if (unit.endsWith(TIMER_SUFFIX))
+        return signal === 'JobRemoved' ? serviceOf.has(unit) : !hidden.includes(unit);
+    return [...serviceOf.values()].includes(unit);
 }
 
 // Run now and View logs ----------------------------------------------------------------------
@@ -302,26 +327,24 @@ export function readFailureText(unit, cause) {
 }
 
 /**
- * The dimmed lines under the Routines heading, in order. `state` holds the watcher's `noOwner`,
- * `error` (a failed read as a whole), `firstRead`, `failures` (unit to the cause of its own failed
- * read), and `watched`; `loaded` is the set of units that have a row. A failure of the read as a
- * whole, or a vanished bus name, is the only line and stands in for every routine's own; else the
- * routines with no row and a failed read each get one line, sorted by name.
+ * A closed bus can also report a vanished name. On an open bus a missing owner takes
+ * precedence over an earlier read error. Individual failures go here only without a row.
  */
 export function headingLines(state, loaded) {
+    if (state.closed)
+        return ['Could not read systemd: ' + state.error];
     if (state.noOwner)
-        return ['systemd is not running'];
+        return loaded.size > 0 ? ['systemd is not running'] : [];
     if (state.error)
         return ['Could not read systemd: ' + state.error];
-    if (!state.firstRead)
-        return ['Reading systemd…'];
-    const failed = sortRoutines([...state.failures.keys()]
-        .filter(unit => state.watched.includes(unit) && !loaded.has(unit))
+    return sortRoutines([...state.failures.keys()]
+        .filter(unit => !loaded.has(unit))
         .map(unit => ({name: routineName(unit), unit})))
         .map(({unit}) => readFailureText(unit, state.failures.get(unit)));
-    if (failed.length === 0 && loaded.size === 0)
-        return ['No watched routine is loaded by systemd.'];
-    return failed;
+}
+
+export function showRoutineSection(enabled, routines, lines) {
+    return enabled && (routines.length > 0 || lines.length > 0);
 }
 
 /**
@@ -389,43 +412,40 @@ export class JobWait {
  */
 export class FailureTracker {
     constructor() {
-        // The watched timers whose first successful read was taken as a quiet baseline.
-        this._baselined = new Set();
-        // The latest run each routine has read, by `<timer unit> <failure key>`.
+        // A timer enters this map at its first successful read, even if no run has failed.
+        // Its own map holds the latest run seen for each failure key.
         this._seen = new Map();
         // The latest run notified, by failure key: a service two timers share notifies once. One
         // entry per failing service or timer, kept for the life of the extension.
         this._announced = new Map();
     }
 
+    /** Turning Show routines off ends every baseline but keeps runs already notified. */
+    resetBaselines() {
+        this._seen.clear();
+    }
+
     /**
-     * Takes a read of the watched routines (`stale` ones, whose last read failed, are skipped)
-     * and returns the routines whose failed run is new, one per run. A routine's first read is a
-     * baseline and never notifies. A run a routine has not read before notifies, unless another
-     * routine's read already notified it, and a service two watched timers share notifies under
-     * the first name by sort order. Every routine is compared with what it knew before this read.
+     * An unloaded timer keeps its baseline until hidden. A stale row never establishes one.
+     * For a shared run, the first eligible timer in name order gets the notification.
      */
-    observe(routines, watched) {
-        for (const unit of [...this._baselined]) {
-            if (!watched.includes(unit))
-                this._baselined.delete(unit);
-        }
-        for (const id of [...this._seen.keys()]) {
-            if (!watched.includes(id.split(' ')[0]))
-                this._seen.delete(id);
-        }
+    observe(routines, hidden) {
+        for (const unit of hidden)
+            this._seen.delete(unit);
         const due = new Map();
         for (const routine of sortRoutines(routines)) {
-            if (routine.stale || !watched.includes(routine.unit))
+            if (routine.stale || hidden.includes(routine.unit))
                 continue;
-            const baseline = !this._baselined.has(routine.unit);
-            this._baselined.add(routine.unit);
+            const baseline = !this._seen.has(routine.unit);
+            if (baseline)
+                this._seen.set(routine.unit, new Map());
             const {failure} = routine;
             if (!failure)
                 continue;
-            const id = routine.unit + ' ' + failure.key;
-            const known = (this._seen.get(id) ?? -Infinity) >= failure.order;
-            this._seen.set(id, Math.max(this._seen.get(id) ?? -Infinity, failure.order));
+            const seen = this._seen.get(routine.unit);
+            const known = (seen.get(failure.key) ?? -Infinity) >= failure.order;
+            if (!known)
+                seen.set(failure.key, failure.order);
             if (baseline || known || (this._announced.get(failure.key) ?? -Infinity) >= failure.order)
                 continue;
             const run = failure.key + ' ' + failure.order;
@@ -448,7 +468,7 @@ export function failureNotification(routine) {
 /** The title of the notification that says the logs of a routine did not open. */
 export const logsFailureTitle = routine => 'Could not open the logs of ' + routine.name;
 
-/** Whether the panel shows the dot: a watched routine is failed, stale or not. */
+/** Whether the panel shows the dot: a shown routine is failed, stale or not. */
 export function hasFailedRoutine(routines) {
     return routines.some(routine => routine.state === 'failed');
 }

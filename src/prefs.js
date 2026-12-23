@@ -11,6 +11,7 @@ import {describeGhFailure, timeoutResult} from './github.js';
 import {
     bannerTitle,
     classifyShortcut,
+    hiddenFromSwitches,
     normalizationsAtOpen,
     planChanges,
     thresholdValue,
@@ -37,7 +38,7 @@ import {
     sameCustomAgents,
 } from './customagents.js';
 import {PROVIDERS, commandName} from './quotas.js';
-import {normalizeWatched, readRoutine, routineName, sortRoutines, timerSubtitle} from './routines.js';
+import {normalizeHidden, readRoutine, routineName, sortRoutines, timerSubtitle} from './routines.js';
 import {planSave} from './save.js';
 import {errorMessage, readAllTimers} from './systemd.js';
 
@@ -632,18 +633,36 @@ export default class GreenlightPreferences extends ExtensionPreferences {
                 'systemd and never changes a unit.',
         });
         routinesPage.add(routinesGroup);
-        // The timers as stored. While systemd is being read, and until it answers, they stay watched.
-        const storedRoutines = normalizeWatched(settings.get_strv('watched-routines'));
-        // One switch per timer, by unit name, once the read answered or failed.
+        const showRoutines = new Adw.SwitchRow({
+            title: 'Show routines',
+            active: settings.get_boolean('routines-enabled'),
+        });
+        routinesGroup.add(showRoutines);
+        const timersGroup = new Adw.PreferencesGroup({
+            title: 'Timers',
+            description: 'Every timer shows unless you turn it off here. A hidden timer has no row, ' +
+                'no notification, and no red dot.',
+        });
+        routinesPage.add(timersGroup);
+        const storedHidden = normalizeHidden(settings.get_strv('hidden-routines'));
         const routineSwitches = new Map();
         let routinesRead = false;
         let routineRows = [];
+        const updateTimerSensitivity = () => {
+            for (const row of routineRows)
+                row.set_sensitive(showRoutines.get_active());
+        };
+        showRoutines.connect('notify::active', () => {
+            updateTimerSensitivity();
+            refreshUnsaved();
+        });
         const setRoutineRows = rows => {
             for (const row of routineRows)
-                routinesGroup.remove(row);
+                timersGroup.remove(row);
             routineRows = rows;
             for (const row of rows)
-                routinesGroup.add(row);
+                timersGroup.add(row);
+            updateTimerSensitivity();
         };
         // A description or an error message is text, not Pango markup.
         // The row turns markup off before it gets its text: its setters parse at once.
@@ -654,7 +673,7 @@ export default class GreenlightPreferences extends ExtensionPreferences {
             return row;
         };
         const createRoutineSwitch = (unit, subtitle) => {
-            const row = new Adw.SwitchRow({use_markup: false, active: storedRoutines.includes(unit)});
+            const row = new Adw.SwitchRow({use_markup: false, active: !storedHidden.includes(unit)});
             row.set_title(routineName(unit));
             row.set_subtitle(subtitle);
             routineSwitches.set(unit, row);
@@ -672,7 +691,7 @@ export default class GreenlightPreferences extends ExtensionPreferences {
                 const routine = readRoutine(entry.raw, nowReal, nowMonotonic);
                 return [entry.unit, {name: routine.name, subtitle: timerSubtitle(routine, now)}];
             }));
-            for (const unit of storedRoutines) {
+            for (const unit of storedHidden) {
                 if (!rows.has(unit))
                     rows.set(unit, {name: routineName(unit), subtitle: 'Not loaded by systemd'});
             }
@@ -684,11 +703,12 @@ export default class GreenlightPreferences extends ExtensionPreferences {
             }
             setRoutineRows(shown);
         };
-        /** systemd could not be read: its error, then the stored timers, still watched. */
+        /** A failed read leaves the stored hidden timers available to switch back on. */
         const showReadError = message => {
             setRoutineRows([
                 createStatusRow('Could not read systemd timers', message),
-                ...storedRoutines.map(unit => createRoutineSwitch(unit, 'Stored; not read from systemd')),
+                ...sortRoutines(storedHidden.map(unit => ({unit, name: routineName(unit)})))
+                    .map(({unit}) => createRoutineSwitch(unit, 'Stored; not read from systemd')),
             ]);
         };
 
@@ -1447,10 +1467,10 @@ export default class GreenlightPreferences extends ExtensionPreferences {
                 ({command, type, enabled: switchRow.get_active()})),
             quotaInterval: QUOTA_INTERVALS[quotaIntervalRow.get_selected()],
             threshold: thresholdValue(thresholdRow.get_text(), Math.round(thresholdRow.get_value())),
-            // A read that is running, or that failed, changes nothing: the stored timers stand.
-            routines: routinesRead
-                ? [...routineSwitches].filter(([, row]) => row.get_active()).map(([unit]) => unit)
-                : storedRoutines,
+            routinesEnabled: showRoutines.get_active(),
+            hiddenRoutines: hiddenFromSwitches(storedHidden, routinesRead
+                ? [...routineSwitches].map(([unit, row]) => [unit, row.get_active()])
+                : null),
         }));
 
         // What the window shows when it opens is its baseline; its own adjustments of stored

@@ -37,12 +37,14 @@ Command(s json) -> s, whose JSON holds a "cmd":
                      Also changes properties with PropertiesChanged to subscribers.
   end-job           {"unit": "sync-mail.service", "result": "done"}: ends the running job
   log               returns the calls and events so far, one per line
-The same lines go to the file named by $SYSTEMD_MOCK_LOG.
+Each property read logs "property <unit> <Interface> <name>", for example
+"property sync-mail.timer Timer Unit". The same lines go to the file named by $SYSTEMD_MOCK_LOG.
 
 The fixture is {"timers": [...]}; a timer holds name, description, and optionally state
 (succeeded, failed, running, skipped, no-run, unknown, remain, or not-loaded), agoSec (how long ago
-the last run ended), exitStatus, nextInSec, timerActive, and timerResult. Times are relative to the
-start of the mock, so the screenshots read the same on every run.
+the last run ended), exitStatus, nextInSec, timerActive, and timerResult. Set loadState to change
+the list entry's load state (default "loaded"), or loaded to false to omit the entry. Times are
+relative to the start of the mock, so the screenshots read the same on every run.
 """
 import fnmatch
 import json
@@ -107,7 +109,7 @@ class Mock:
         self.now = GLib.get_real_time()
         self.mono = GLib.get_monotonic_time()
         self.units = {}      # unit name -> {'Timer'|'Service'|'Unit': props}, for the timers and services
-        self.timers = []     # unit names of the loaded timers
+        self.timers = {}     # listed timer unit name -> load state
         self.registered = {}
         self.subscribers = set()
         self.refuse_subscribe = False
@@ -183,7 +185,7 @@ class Mock:
         if state != 'not-loaded':
             self.units[service_unit] = {'Service': service, 'Unit': unit}
         if spec.get('loaded', True):
-            self.timers.append(timer_unit)
+            self.timers[timer_unit] = spec.get('loadState', 'loaded')
         for unit_name in (timer_unit, service_unit):
             if unit_name in self.units and unit_name not in self.registered:
                 self.register_unit(unit_name)
@@ -204,8 +206,9 @@ class Mock:
 
     def get_property(self, _connection, _sender, path, interface, name):
         unit_name = next(unit for unit in self.units if escape(unit) == path)
-        return GLib.Variant(TYPES[interface.removeprefix(SD)][name],
-                            self.units[unit_name][interface.removeprefix(SD)][name])
+        interface = interface.removeprefix(SD)
+        self.log('property %s %s %s' % (unit_name, interface, name))
+        return GLib.Variant(TYPES[interface][name], self.units[unit_name][interface][name])
 
     # Signals -------------------------------------------------------------------------------------
 
@@ -245,7 +248,7 @@ class Mock:
             invocation.return_value(None)
         elif method == 'ListUnitsByPatterns':
             patterns = parameters.unpack()[1]
-            rows = [(name, self.units[name]['Unit']['Description'], 'loaded',
+            rows = [(name, self.units[name]['Unit']['Description'], self.timers[name],
                      self.units[name]['Unit']['ActiveState'], self.units[name]['Unit']['SubState'], '',
                      escape(name), 0, '', '/')
                     for name in sorted(self.timers)
@@ -379,7 +382,7 @@ class Mock:
                                  GLib.Variant('(so)', (unit, escape(unit))))
         elif name == 'remove':
             unit = command['unit']
-            self.timers.remove(unit)
+            del self.timers[unit]
             self.log('remove ' + unit)
             self.emit_subscribed(MANAGER_PATH, SD + 'Manager', 'UnitRemoved',
                                  GLib.Variant('(so)', (unit, escape(unit))))

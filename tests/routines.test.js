@@ -22,9 +22,11 @@ import {
     logsHint,
     nextRunTime,
     nextText,
-    normalizeWatched,
+    normalizeHidden,
+    orderMenuRoutines,
     readFailureText,
     readRoutine,
+    relevantManagerSignal,
     runAccessibleName,
     startErrorText,
     TERMINAL_WATCH_MS,
@@ -32,7 +34,9 @@ import {
     terminalExitText,
     withinTerminalWatch,
     routineName,
-    sameWatched,
+    sameHidden,
+    shouldReadTimer,
+    showRoutineSection,
     sortRoutines,
     statusText,
     timerSubtitle,
@@ -296,13 +300,55 @@ test('routines sort by name, without changing the list', () => {
 });
 
 test('a stored list is sorted, deduplicated, and keeps only timer units', () => {
-    assert.deepEqual(normalizeWatched(['b.timer', 'a.timer', 'b.timer', 'c.service', 3]), ['a.timer', 'b.timer']);
+    assert.deepEqual(normalizeHidden(['b.timer', 'a.timer', 'b.timer', 'c.service', 3]), ['a.timer', 'b.timer']);
 });
 
 test('two lists of timers are the same set whatever their order', () => {
-    assert.equal(sameWatched(['a.timer', 'b.timer'], ['b.timer', 'a.timer']), true);
-    assert.equal(sameWatched(['a.timer'], ['a.timer', 'b.timer']), false);
-    assert.equal(sameWatched([], []), true);
+    assert.equal(sameHidden(['a.timer', 'b.timer'], ['b.timer', 'a.timer']), true);
+    assert.equal(sameHidden(['a.timer'], ['a.timer', 'b.timer']), false);
+    assert.equal(sameHidden([], []), true);
+});
+
+test('only loaded, visible timers are read, including inactive timers', () => {
+    const entries = [
+        ['idle.timer', '', 'loaded', 'inactive'],
+        ['broken.timer', '', 'bad-setting', 'active'],
+        ['error.timer', '', 'error', 'inactive'],
+        ['hidden.timer', '', 'loaded', 'active'],
+    ];
+    const read = entries.filter(([unit, , loadState]) => shouldReadTimer(unit, loadState, ['hidden.timer']));
+    assert.deepEqual(read.map(([unit]) => unit), ['idle.timer']);
+});
+
+test('manager unit signals discover timers, but jobs require a known timer or service', () => {
+    const services = new Map([['shown.timer', 'shared.service']]);
+    for (const signal of ['UnitNew', 'UnitRemoved', 'JobRemoved']) {
+        const counts = unit => relevantManagerSignal(signal, unit, ['hidden.timer'], services);
+        assert.equal(counts('new.timer'), signal !== 'JobRemoved', signal);
+        assert.equal(counts('shown.timer'), true, signal);
+        assert.equal(counts('shared.service'), true, signal);
+        assert.equal(counts('hidden.timer'), false, signal);
+        assert.equal(counts('other.service'), false, signal);
+        assert.equal(counts('other.target'), false, signal);
+    }
+});
+
+const names = menu => menu.ordered.map(({name}) => name);
+
+test('the menu groups failures first, including stale failures, by name within each group', () => {
+    const rows = [ok('c'), {...failed('z'), stale: true}, ok('a'), failed('b')];
+    assert.deepEqual(names(orderMenuRoutines(rows, new Map())), ['b', 'z', 'a', 'c']);
+    assert.deepEqual(sortRoutines(rows).map(({name}) => name), ['a', 'b', 'c', 'z']);
+});
+
+test('open menu groups survive failure and recovery, while new and returning rows use their state', () => {
+    const opening = orderMenuRoutines([failed('z'), ok('a')], new Map());
+    const rows = [ok('z'), failed('a'), failed('y'), ok('b')];
+    const updated = orderMenuRoutines(rows, opening.groups);
+    assert.deepEqual(names(updated), ['y', 'z', 'a', 'b']);
+    const gone = orderMenuRoutines([ok('b'), failed('y')], updated.groups);
+    assert.deepEqual(names(orderMenuRoutines(rows, gone.groups)), ['a', 'y', 'b', 'z']);
+    assert.deepEqual(names(orderMenuRoutines(rows, new Map())), ['a', 'y', 'b', 'z']);
 });
 
 // Run now and View logs
@@ -442,7 +488,6 @@ const failed = (unit, serviceValues = {}, timerValues = {}) => ({
     stale: false,
 });
 const ok = (unit, serviceValues = {}) => ({...read({}, serviceValues, unit + '.timer'), stale: false});
-const watchedOf = (...units) => units.map(unit => unit + '.timer');
 
 test('a failed service is identified by its service and its monotonic state change', () => {
     const routine = failed('nightly-report', {stateChangeMonotonic: 4100 * SECOND});
@@ -456,81 +501,94 @@ test('a timer failure is identified by its timer and the timer\'s own monotonic 
     assert.deepEqual(routine.failure, {key: 'timer:nightly-report.timer', order: 4200 * SECOND});
 });
 
-test('a routine already failed when watched is a baseline, and never notifies', () => {
+test('a routine already failed at startup is a baseline, and never notifies', () => {
     const tracker = new FailureTracker();
     const routines = [failed('a-job')];
-    assert.deepEqual(tracker.observe(routines, watchedOf('a-job')), []);
-    assert.deepEqual(tracker.observe(routines, watchedOf('a-job')), []);
+    assert.deepEqual(tracker.observe(routines, []), []);
+    assert.deepEqual(tracker.observe(routines, []), []);
 });
 
 test('a run that turns failed after the baseline notifies once, and a re-read does not repeat it', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-job');
-    assert.deepEqual(tracker.observe([ok('a-job')], watched), []);
+    assert.deepEqual(tracker.observe([ok('a-job')], []), []);
     const routines = [failed('a-job', {stateChangeMonotonic: 5000 * SECOND})];
-    assert.deepEqual(tracker.observe(routines, watched).map(routine => routine.name), ['a-job']);
-    assert.deepEqual(tracker.observe(routines, watched), []);
+    assert.deepEqual(tracker.observe(routines, []).map(routine => routine.name), ['a-job']);
+    assert.deepEqual(tracker.observe(routines, []), []);
 });
 
 test('a second failed run notifies again, even with no successful read between them', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-job');
-    tracker.observe([ok('a-job')], watched);
-    assert.equal(tracker.observe([failed('a-job', {stateChangeMonotonic: 5000 * SECOND})], watched).length, 1);
+    tracker.observe([ok('a-job')], []);
+    assert.equal(tracker.observe([failed('a-job', {stateChangeMonotonic: 5000 * SECOND})], []).length, 1);
     // A direct failed to failed change (systemd cleared and failed again between two reads).
-    assert.equal(tracker.observe([failed('a-job', {stateChangeMonotonic: 6000 * SECOND})], watched).length, 1);
+    assert.equal(tracker.observe([failed('a-job', {stateChangeMonotonic: 6000 * SECOND})], []).length, 1);
 });
 
 test('the first successful read is the baseline, not the first read attempt', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-job');
     // A stale read is no baseline: the first fresh read, which already shows a failure, is.
-    assert.deepEqual(tracker.observe([{...ok('a-job'), stale: true}], watched), []);
-    assert.deepEqual(tracker.observe([failed('a-job')], watched), []);
-    assert.equal(tracker.observe([failed('a-job', {stateChangeMonotonic: 6000 * SECOND})], watched).length, 1);
+    assert.deepEqual(tracker.observe([{...ok('a-job'), stale: true}], []), []);
+    assert.deepEqual(tracker.observe([failed('a-job')], []), []);
+    assert.equal(tracker.observe([failed('a-job', {stateChangeMonotonic: 6000 * SECOND})], []).length, 1);
 });
 
-test('a routine that starts being watched later gets its own quiet baseline', () => {
+test('a routine that appears later gets its own quiet baseline', () => {
     const tracker = new FailureTracker();
-    tracker.observe([ok('a-job')], watchedOf('a-job'));
+    tracker.observe([ok('a-job')], []);
     const routines = [ok('a-job'), failed('b-job')];
-    assert.deepEqual(tracker.observe(routines, watchedOf('a-job', 'b-job')), []);
-    assert.equal(tracker.observe([ok('a-job'), failed('b-job', {stateChangeMonotonic: 9000 * SECOND})],
-        watchedOf('a-job', 'b-job')).length, 1);
+    assert.deepEqual(tracker.observe(routines, []), []);
+    assert.equal(tracker.observe([ok('a-job'), failed('b-job', {stateChangeMonotonic: 9000 * SECOND})], []).length, 1);
 });
 
-test('a routine watched again after it stopped is a baseline again', () => {
+test('unloading a timer keeps both its baseline and the failed run already seen', () => {
     const tracker = new FailureTracker();
-    tracker.observe([ok('a-job')], watchedOf('a-job'));
+    const previous = failed('a');
+    tracker.observe([previous, failed('b')], []);
     tracker.observe([], []);
-    assert.deepEqual(tracker.observe([failed('a-job', {stateChangeMonotonic: 7000 * SECOND})], watchedOf('a-job')), []);
+    const newer = failed('b', {stateChangeMonotonic: 7000 * SECOND});
+    assert.deepEqual(tracker.observe([previous, newer], []), [newer]);
 });
 
-test('a routine rewatched while another stays watched is a baseline again', () => {
+test('hiding a timer resets only its own baseline', () => {
     const tracker = new FailureTracker();
-    tracker.observe([ok('a-job'), ok('b-job')], watchedOf('a-job', 'b-job'));
-    tracker.observe([ok('b-job')], watchedOf('b-job'));
-    const back = [failed('a-job', {stateChangeMonotonic: 7000 * SECOND}), ok('b-job')];
-    assert.deepEqual(tracker.observe(back, watchedOf('a-job', 'b-job')), []);
+    tracker.observe([ok('a'), ok('b')], []);
+    tracker.observe([ok('b')], ['a.timer']);
+    const other = failed('b');
+    assert.deepEqual(tracker.observe([failed('a'), other], []), [other]);
+    const newer = failed('a', {stateChangeMonotonic: 7000 * SECOND});
+    assert.deepEqual(tracker.observe([newer, other], []), [newer]);
 });
 
-test('a run already announced is not announced again after the watch list was emptied', () => {
+test('turning Show routines off resets every baseline, including runs that fail while off', () => {
     const tracker = new FailureTracker();
-    tracker.observe([calm('a-timer')], watchedOf('a-timer'));
-    assert.equal(tracker.observe([sharing('a-timer', 5000 * SECOND)], watchedOf('a-timer')).length, 1);
-    tracker.observe([], []);
-    tracker.observe([ok('b-timer')], watchedOf('b-timer'));
-    assert.deepEqual(tracker.observe([sharing('b-timer', 5000 * SECOND)], watchedOf('b-timer')), []);
+    tracker.observe([ok('a'), failed('b')], []);
+    tracker.resetBaselines();
+    const back = [failed('a'), failed('b', {stateChangeMonotonic: 7000 * SECOND})];
+    assert.deepEqual(tracker.observe(back, []), []);
+    const newer = failed('b', {stateChangeMonotonic: 8000 * SECOND});
+    assert.deepEqual(tracker.observe([failed('a'), newer], []), [newer]);
+});
+
+test('a notified run stays quiet across hiding and disabling even after a fresh healthy baseline', () => {
+    const tracker = new FailureTracker();
+    const run = sharing('a', 5000 * SECOND);
+    tracker.observe([calm('a')], []);
+    assert.deepEqual(tracker.observe([run], []), [run]);
+    tracker.observe([], ['a.timer']);
+    tracker.observe([calm('a')], []);
+    assert.deepEqual(tracker.observe([run], []), []);
+    tracker.resetBaselines();
+    tracker.observe([calm('b')], []);
+    assert.deepEqual(tracker.observe([sharing('b', 5000 * SECOND)], []), []);
 });
 
 test('after a stale period, a newer failed run notifies and a known one does not', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-job', 'b-job');
-    tracker.observe([failed('a-job'), ok('b-job')], watched);
+    tracker.observe([failed('a-job'), ok('b-job')], []);
     const stale = [{...failed('a-job'), stale: true}, {...ok('b-job'), stale: true}];
-    assert.deepEqual(tracker.observe(stale, watched), []);
+    assert.deepEqual(tracker.observe(stale, []), []);
     const back = [failed('a-job'), failed('b-job', {stateChangeMonotonic: 8000 * SECOND})];
-    assert.deepEqual(tracker.observe(back, watched).map(routine => routine.name), ['b-job']);
+    assert.deepEqual(tracker.observe(back, []).map(routine => routine.name), ['b-job']);
 });
 
 const sharing = (unit, order) => ({
@@ -542,81 +600,73 @@ const calm = unit => ({...read({unit: 'shared.service'}, {}, unit + '.timer'), s
 
 test('two timers on one service share its failed runs and notify once, under the first name', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-timer', 'b-timer');
-    tracker.observe([calm('a-timer'), calm('b-timer')], watched);
-    const due = tracker.observe([sharing('b-timer', 5000 * SECOND), sharing('a-timer', 5000 * SECOND)], watched);
+    tracker.observe([calm('a-timer'), calm('b-timer')], []);
+    const due = tracker.observe([sharing('b-timer', 5000 * SECOND), sharing('a-timer', 5000 * SECOND)], []);
     assert.deepEqual(due.map(routine => routine.name), ['a-timer']);
-    assert.deepEqual(tracker.observe([sharing('b-timer', 5000 * SECOND), sharing('a-timer', 5000 * SECOND)], watched), []);
-    assert.equal(tracker.observe([sharing('b-timer', 6000 * SECOND), sharing('a-timer', 6000 * SECOND)], watched).length, 1);
+    assert.deepEqual(tracker.observe([sharing('b-timer', 5000 * SECOND), sharing('a-timer', 5000 * SECOND)], []), []);
+    assert.equal(tracker.observe([sharing('b-timer', 6000 * SECOND), sharing('a-timer', 6000 * SECOND)], []).length, 1);
 });
 
-test('a timer that joins a watched service does not hide its run from the timer already watched', () => {
+test('a new timer sharing a service leaves its run to the timer already shown', () => {
     const tracker = new FailureTracker();
-    tracker.observe([calm('b-timer')], watchedOf('b-timer'));
+    tracker.observe([calm('b-timer')], []);
     // a-timer sorts first, and its first read is a baseline: the run is b-timer's to announce.
-    const due = tracker.observe([sharing('a-timer', 5000 * SECOND), sharing('b-timer', 5000 * SECOND)],
-        watchedOf('a-timer', 'b-timer'));
+    const due = tracker.observe([sharing('a-timer', 5000 * SECOND), sharing('b-timer', 5000 * SECOND)], []);
     assert.deepEqual(due.map(routine => routine.name), ['b-timer']);
 });
 
 test('a timer that first reads a shared run while the other is stale leaves the run to the other', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-timer', 'b-timer');
-    tracker.observe([calm('b-timer')], watchedOf('b-timer'));
+    tracker.observe([calm('b-timer')], []);
     // a-timer joins and reads the failure as its baseline while b-timer's read is stale.
-    assert.deepEqual(tracker.observe([sharing('a-timer', 5000 * SECOND), {...sharing('b-timer', 5000 * SECOND), stale: true}],
-        watched), []);
-    const due = tracker.observe([sharing('a-timer', 5000 * SECOND), sharing('b-timer', 5000 * SECOND)], watched);
+    assert.deepEqual(tracker.observe([sharing('a-timer', 5000 * SECOND), {...sharing('b-timer', 5000 * SECOND), stale: true}], []), []);
+    const due = tracker.observe([sharing('a-timer', 5000 * SECOND), sharing('b-timer', 5000 * SECOND)], []);
     assert.deepEqual(due.map(routine => routine.name), ['b-timer']);
-    assert.deepEqual(tracker.observe([sharing('a-timer', 5000 * SECOND), sharing('b-timer', 5000 * SECOND)], watched), []);
+    assert.deepEqual(tracker.observe([sharing('a-timer', 5000 * SECOND), sharing('b-timer', 5000 * SECOND)], []), []);
 });
 
 test('a run announced while a sharing timer was stale is not announced again when it returns', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-timer', 'b-timer');
-    tracker.observe([calm('a-timer'), calm('b-timer')], watched);
-    assert.equal(tracker.observe([sharing('a-timer', 5000 * SECOND), {...calm('b-timer'), stale: true}], watched).length, 1);
-    assert.deepEqual(tracker.observe([sharing('a-timer', 5000 * SECOND), sharing('b-timer', 5000 * SECOND)], watched), []);
+    tracker.observe([calm('a-timer'), calm('b-timer')], []);
+    assert.equal(tracker.observe([sharing('a-timer', 5000 * SECOND), {...calm('b-timer'), stale: true}], []).length, 1);
+    assert.deepEqual(tracker.observe([sharing('a-timer', 5000 * SECOND), sharing('b-timer', 5000 * SECOND)], []), []);
 });
 
 test('a failure read while stale is not known: the fresh read of it notifies', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-job');
-    tracker.observe([ok('a-job')], watched);
-    assert.deepEqual(tracker.observe([{...failed('a-job', {stateChangeMonotonic: 5000 * SECOND}), stale: true}], watched), []);
-    assert.equal(tracker.observe([failed('a-job', {stateChangeMonotonic: 5000 * SECOND})], watched).length, 1);
+    tracker.observe([ok('a-job')], []);
+    assert.deepEqual(tracker.observe([{...failed('a-job', {stateChangeMonotonic: 5000 * SECOND}), stale: true}], []), []);
+    assert.equal(tracker.observe([failed('a-job', {stateChangeMonotonic: 5000 * SECOND})], []).length, 1);
 });
 
 test('two timers that read different runs of one service each notify their run', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-timer', 'b-timer');
-    tracker.observe([calm('a-timer'), calm('b-timer')], watched);
-    const due = tracker.observe([sharing('a-timer', 6000 * SECOND), sharing('b-timer', 5000 * SECOND)], watched);
+    tracker.observe([calm('a-timer'), calm('b-timer')], []);
+    const due = tracker.observe([sharing('a-timer', 6000 * SECOND), sharing('b-timer', 5000 * SECOND)], []);
     assert.deepEqual(due.map(routine => routine.name), ['a-timer', 'b-timer']);
-    assert.deepEqual(tracker.observe([sharing('a-timer', 6000 * SECOND), sharing('b-timer', 5000 * SECOND)], watched), []);
+    assert.deepEqual(tracker.observe([sharing('a-timer', 6000 * SECOND), sharing('b-timer', 5000 * SECOND)], []), []);
 });
 
 test('a timer failure belongs to its timer alone', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-timer', 'b-timer');
     const timerFailure = unit => ({
         ...read({result: 'trigger-limit-hit', stateChangeMonotonic: 5000 * SECOND}, {}, unit + '.timer'),
         stale: false,
     });
-    tracker.observe([ok('a-timer'), ok('b-timer')], watched);
-    const due = tracker.observe([timerFailure('a-timer'), timerFailure('b-timer')], watched);
+    tracker.observe([ok('a-timer'), ok('b-timer')], []);
+    const due = tracker.observe([timerFailure('a-timer'), timerFailure('b-timer')], []);
     assert.deepEqual(due.map(routine => routine.name), ['a-timer', 'b-timer']);
 });
 
 test('a run that failed and recovered between two reads is never observed', () => {
     const tracker = new FailureTracker();
-    const watched = watchedOf('a-job');
-    tracker.observe([ok('a-job')], watched);
-    assert.deepEqual(tracker.observe([ok('a-job', {stateChangeMonotonic: 5000 * SECOND})], watched), []);
+    tracker.observe([ok('a-job')], []);
+    assert.deepEqual(tracker.observe([ok('a-job', {stateChangeMonotonic: 5000 * SECOND})], []), []);
 });
 
-test('a routine that is not watched any more is ignored', () => {
+test('a hidden row cannot establish a baseline', () => {
     const tracker = new FailureTracker();
+    tracker.observe([ok('a-job')], ['a-job.timer']);
     assert.deepEqual(tracker.observe([failed('a-job')], []), []);
 });
 
@@ -644,12 +694,11 @@ test('a routine whose read failed gets its own line, named without the timer suf
         'Could not read sync-mail: Access denied');
 });
 
-const baseState = {noOwner: false, error: null, firstRead: true, failures: new Map(), watched: []};
+const baseState = {closed: false, noOwner: false, error: null, failures: new Map()};
 
 test('heading lines: routines with no row and a failed read, one each, sorted by name', () => {
     const state = {
         ...baseState,
-        watched: ['zeta.timer', 'alpha.timer', 'has-row.timer'],
         failures: new Map([
             ['zeta.timer', 'Timeout was reached'],
             ['alpha.timer', 'Access denied'],
@@ -662,27 +711,45 @@ test('heading lines: routines with no row and a failed read, one each, sorted by
     ]);
 });
 
-test('heading lines: a failure of the whole read or a lost bus name replaces every routine line', () => {
-    const failures = new Map([['a.timer', 'Access denied']]);
-    const state = {...baseState, watched: ['a.timer'], failures};
-    assert.deepEqual(headingLines({...state, error: 'Timeout was reached'}, new Set()),
-        ['Could not read systemd: Timeout was reached']);
-    assert.deepEqual(headingLines({...state, noOwner: true}, new Set(['b.timer'])),
-        ['systemd is not running']);
-    assert.deepEqual(headingLines({...state, noOwner: true, error: 'x'}, new Set()),
-        ['systemd is not running']);
+test('no section before the first read, with no timers, or with all timers hidden', () => {
+    const lines = headingLines(baseState, new Set());
+    assert.deepEqual(lines, []);
+    assert.equal(showRoutineSection(true, [], lines), false);
+    const rows = [ok('a')].filter(row => shouldReadTimer(row.unit, 'loaded', ['a.timer']));
+    assert.equal(showRoutineSection(true, rows, lines), false);
+    assert.equal(showRoutineSection(true, [ok('a')], lines), true);
+    assert.equal(showRoutineSection(false, [ok('a')], ['error']), false);
 });
 
-test('heading lines: reading, nothing loaded, and nothing to say', () => {
-    assert.deepEqual(headingLines({...baseState, firstRead: false}, new Set()), ['Reading systemd…']);
-    assert.deepEqual(headingLines({...baseState, watched: ['a.timer']}, new Set()),
-        ['No watched routine is loaded by systemd.']);
-    assert.deepEqual(headingLines({...baseState, watched: ['a.timer']}, new Set(['a.timer'])), []);
+test('a failed first read of a timer or of the whole list shows the section without rows', () => {
+    const state = {...baseState, failures: new Map([['a.timer', 'Access denied']])};
+    const lines = headingLines(state, new Set());
+    assert.deepEqual(lines, ['Could not read a: Access denied']);
+    assert.equal(showRoutineSection(true, [], lines), true);
+    const failure = headingLines({...state, error: 'Timeout was reached'}, new Set());
+    assert.deepEqual(failure, ['Could not read systemd: Timeout was reached']);
+    assert.equal(showRoutineSection(true, [], failure), true);
 });
 
-test('heading lines: a routine that is no longer watched shows no line', () => {
-    const state = {...baseState, watched: ['b.timer'], failures: new Map([['a.timer', 'Access denied']])};
-    assert.deepEqual(headingLines(state, new Set(['b.timer'])), []);
+test('a closed connection wins even if the name vanished, with or without a row', () => {
+    const state = {...baseState, closed: true, noOwner: true, error: 'Connection closed'};
+    for (const units of [[], ['a.timer']]) {
+        const lines = headingLines(state, new Set(units));
+        assert.deepEqual(lines, ['Could not read systemd: Connection closed']);
+        assert.equal(showRoutineSection(true, units, lines), true);
+    }
+});
+
+test('a missing owner supersedes an earlier read error and shows only with rows', () => {
+    for (const error of [null, 'Timeout was reached']) {
+        const state = {...baseState, noOwner: true, error};
+        const absent = headingLines(state, new Set());
+        assert.deepEqual(absent, []);
+        assert.equal(showRoutineSection(true, [], absent), false);
+        const remaining = headingLines(state, new Set(['a.timer']));
+        assert.deepEqual(remaining, ['systemd is not running']);
+        assert.equal(showRoutineSection(true, [ok('a')], remaining), true);
+    }
 });
 
 test('a terminal that exits non-zero or is killed names its status or signal and the command to run', () => {

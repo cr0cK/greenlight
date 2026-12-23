@@ -40,11 +40,12 @@ import {
     logsAccessibleName,
     logsFailureTitle,
     nextText,
-    normalizeWatched,
+    normalizeHidden,
+    orderMenuRoutines,
     readFailureText,
     readRoutine,
     runAccessibleName,
-    sortRoutines,
+    showRoutineSection,
     startErrorText,
     statusText,
 } from './routines.js';
@@ -374,7 +375,8 @@ export default class GreenlightExtension extends Extension {
         this._quotaSourceId = 0;
         this._quotaShown = false;
         this._routinesShown = false;
-        // Per watched timer: whether a start is waiting for systemd, and the lines under its row.
+        this._routineGroups = null;
+        // Per shown timer: whether a start is waiting for systemd, and the lines under its row.
         this._routineActions = new Map();
         // The buttons of the rows, by `<timer>|run` and `<timer>|logs`, to give the focus back.
         this._routineButtons = new Map();
@@ -439,7 +441,8 @@ export default class GreenlightExtension extends Extension {
             this._settings.connect('changed::custom-agents', () => this._reconcileQuotaProviders()),
             this._settings.connect('changed::agent-quota-interval', () => this._scheduleQuotaRefresh()),
             this._settings.connect('changed::agent-quota-threshold', () => this._renderQuotas()),
-            this._settings.connect('changed::watched-routines', () => this._syncRoutines()),
+            ...['routines-enabled', 'hidden-routines'].map(key =>
+                this._settings.connect('changed::' + key, () => this._syncRoutines())),
         ];
         this._routineWatcher = new RoutineWatcher(() => this._onRoutinesChanged());
         this._renderMenu();
@@ -468,6 +471,7 @@ export default class GreenlightExtension extends Extension {
         for (const state of Object.values(this._quotaState ?? {}))
             state.cancellable?.cancel();
         this._quotaState = null;
+        this._routineGroups = null;
         // Closes the connection to the session bus, and with it the Subscribe() of the routines.
         this._routineWatcher?.destroy();
         this._routineWatcher = null;
@@ -1181,33 +1185,33 @@ export default class GreenlightExtension extends Extension {
         this._routineSection.addMenuItem(this._routineRows);
     }
 
-    /** Hands the watched timers to the watcher: it connects to systemd only while any is watched. */
+    /** A save can change both keys in one batch. Apply the pair on either signal. */
     _syncRoutines() {
-        this._routineWatcher.setWatched(normalizeWatched(this._settings.get_strv('watched-routines')));
+        const enabled = this._settings.get_boolean('routines-enabled');
+        const hidden = normalizeHidden(this._settings.get_strv('hidden-routines'));
+        if (!enabled)
+            this._failureTracker.resetBaselines();
+        this._routineWatcher.configure({enabled, hidden});
         this._onRoutinesChanged();
     }
 
-    /** The watched routines as the menu and the panel read them, sorted by name. */
     _readRoutines() {
         const nowReal = GLib.get_real_time();
         const nowMonotonic = GLib.get_monotonic_time();
-        return sortRoutines([...this._routineWatcher.routines.values()].map(({raw, stale}) =>
-            ({...readRoutine(raw, nowReal, nowMonotonic), stale})));
+        return [...this._routineWatcher.routines.values()].map(({raw, stale}) =>
+            ({...readRoutine(raw, nowReal, nowMonotonic), stale}));
     }
 
-    /**
-     * What the watcher changed: new failed runs notify, the dot follows the states, and the menu
-     * renders. Closing the watcher in disable() can call it back: nothing is left to update then.
-     */
+    /** New failed runs notify in name order, independently of the groups in the open menu. */
     _onRoutinesChanged() {
         if (!this._enabled)
             return;
         const routines = this._readRoutines();
-        for (const routine of this._failureTracker.observe(routines, this._routineWatcher.watched))
+        for (const routine of this._failureTracker.observe(routines, this._routineWatcher.hidden))
             this._notifyRoutineFailure(routine);
         this._failureDot.visible = hasFailedRoutine(routines);
         this._indicator.accessible_name = indicatorName(routines);
-        this._renderRoutines();
+        this._renderRoutines(routines);
     }
 
     /** A notification on Greenlight's own source; clicking it runs `onActivate`. */
@@ -1250,15 +1254,19 @@ export default class GreenlightExtension extends Extension {
     }
 
     /**
-     * Lists the watched routines by name. Only the rows scroll; the heading and the lines about
+     * Lists failed routines first. Only the rows scroll; the heading and the lines about
      * reading systemd stay outside. Ages and countdowns are computed here, on each read and each
      * time the menu opens.
      */
-    _renderRoutines() {
+    _renderRoutines(rows = this._readRoutines()) {
         if (!this._routineSection)
             return;
         const watcher = this._routineWatcher;
-        this._routinesShown = watcher.watched.length > 0;
+        const {ordered: routines, groups} = orderMenuRoutines(rows, this._routineGroups ?? new Map());
+        if (this._routineGroups)
+            this._routineGroups = groups;
+        const lines = headingLines(watcher, groups);
+        this._routinesShown = showRoutineSection(watcher.enabled, routines, lines);
         this._updateSectionVisibility();
         // A read updates the rows in place for the keyboard: the focused button, if its row and
         // action still exist after the rebuild, gets the focus back.
@@ -1267,18 +1275,16 @@ export default class GreenlightExtension extends Extension {
         this._routineNotices.removeAll();
         this._routineRows.removeAll();
         this._routineButtons.clear();
-        if (!this._routinesShown) {
-            this._routineActions.clear();
-            return;
-        }
-        for (const unit of [...this._routineActions.keys()]) {
-            if (!watcher.watched.includes(unit))
+        // The group map contains exactly the rows left. A returning timer gets fresh actions.
+        for (const unit of this._routineActions.keys()) {
+            if (!groups.has(unit))
                 this._routineActions.delete(unit);
         }
+        if (!this._routinesShown)
+            return;
 
         const now = Date.now();
-        const routines = this._readRoutines();
-        for (const text of headingLines(watcher, new Set(routines.map(routine => routine.unit)))) {
+        for (const text of lines) {
             const item = this._createQuotaRow();
             const label = createDimLabel(text, {style: 'max-width: 34em; font-size: smaller;'});
             wrapLabel(label);
@@ -1421,8 +1427,7 @@ export default class GreenlightExtension extends Extension {
         this._renderRoutines();
         // The service of the row as it shows, not whatever a read in flight is about to say.
         const outcome = await watcher.start(routine.service);
-        // The extension was disabled, the watcher closed, or the routine stopped being watched
-        // (and maybe started again, with its own row state) while systemd was answering.
+        // A row that left and came back while systemd was answering has its own action state.
         const stale = () => this._routineWatcher !== watcher ||
             this._routineActions.get(routine.unit) !== action;
         if (outcome.closed || stale())
@@ -1626,9 +1631,14 @@ export default class GreenlightExtension extends Extension {
                 this._refreshStaleQuotas();
                 // Ages and countdowns move while the menu is closed.
                 this._renderQuotas();
+                this._routineGroups = new Map();
+                const adjustment = this._routineScrollView.vadjustment;
+                adjustment.remove_transition('value');
+                adjustment.value = adjustment.lower;
                 this._routineWatcher.refresh();
                 this._renderRoutines();
             } else {
+                this._routineGroups = null;
                 // The lines about a start or a terminal last until the menu closes.
                 for (const action of this._routineActions.values())
                     action.startNotice = action.logsNotice = null;
