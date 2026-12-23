@@ -3,7 +3,16 @@ code: RTN2
 status: draft
 version: v1.7
 created: 2026-12-23
-builds-on: RTN
+builds-on: RTN, TAB
+replaces:
+  - "RTN §Scope: nothing watched by default (kept: what a routine is, D-Bus only, the one write, systemd's history)"
+  - "RTN §Reading systemd: which timers are taken, and when the connection opens and closes (kept: the rest)"
+  - "RTN §Updates: which signals count and what a read covers (kept: the throttle, the owner changes, the polling fallback, failed reads)"
+  - "RTN §Preferences: the groups, what a switch means, and the stored setting (kept: the rows' texts, the single read, the read error)"
+  - "RTN §Menu: when the section shows, its order, `Reading systemd…`, and `No watched routine is loaded by systemd.` (kept: the rest)"
+  - "RTN §Failure notifications: when a routine's baseline starts and ends (kept: the rest)"
+  - "TAB §Tabs: what the Routines tab holds (kept: the other tabs)"
+  - "TAB §Unsaved changes: the setting of the Routines tab (kept: the rest)"
 tracking: "#105"
 ---
 
@@ -12,11 +21,8 @@ tracking: "#105"
 RTN2 shows every routine by default and lets the user hide the ones they do not want. Under RTN a
 routine appears only after its switch is turned on, so the timer most likely to be missed, the
 one just created and forgotten, can fail for weeks with no row, no notification, and no red dot.
-RTN2 builds on RTN, whose rules all still apply except the ones it replaces: which routines are
-watched (**Scope**), when the connection to systemd is open and which signals count (**Reading
-systemd**, **Updates**), the **Routines** tab's switches and stored setting (**Preferences**), when
-the menu section shows, its order, and two of its lines (**Menu**). It also changes TAB's setting
-of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*, as defined below.
+RTN2 builds on RTN and TAB, whose rules all still apply except the parts its front matter lists in
+`replaces`. Where RTN, TAB, or PRM says *watched routine*, read *shown routine*, as defined below.
 
 ## Shown routines
 
@@ -162,11 +168,9 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
 
 ### RTN2-P1: every routine by default
 
-- **Scope**: the whole spec. The PR closes issue #104. It also rewrites the rules RTN2 replaces, in
-  RTN (**Scope**, **Reading systemd**, **Updates**, **Preferences**, **Menu**, **Failure
-  notifications**, **Panel indicator**), TAB (the **Routines** tab's content and its unsaved
-  changes), and PRM (the panel dot's wording), each with `v1.7` in `amended`, and the README's
-  Routines section, feature line, and preferences steps.
+- **Scope**: the whole spec. The PR closes issue #104. It also updates the
+  README's Routines section, feature line, and preferences steps. The specs RTN2 replaces parts of
+  stay as they are until RTN2 is `done`.
 - **Temporary restrictions**: none.
 - **Acceptance**:
   - Unit tests (`node --test`):
