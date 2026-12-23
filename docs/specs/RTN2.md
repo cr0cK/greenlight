@@ -26,8 +26,9 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
 - A routine is **shown** unless the user has hidden it. A shown routine has everything a watched
   one has under RTN: its row, **Run now**, **View logs**, its failure notifications, and its part
   in the red dot.
-- A **hidden** routine has none of these, and Greenlight reads nothing about it outside the
-  preferences window: it is dropped from the list by name, before its properties are read.
+- A **hidden** routine has none of these. Outside the preferences window, Greenlight drops it from
+  systemd's list by name, before any read of its properties and without listening to it. A service
+  it shares with a shown routine is still read for that one.
 - Timers shipped by the distribution (`systemd-tmpfiles-clean.timer`, `grub-boot-success.timer`)
   follow the same rule as the user's own: shown until hidden.
 - A timer is hidden by its unit name. The choice stays when the timer is unloaded, deleted, or
@@ -59,14 +60,17 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
     shown routine;
   - `JobRemoved` of a shown routine's timer or service;
   - `Reloading`, always.
-- A timer that appears while Greenlight runs has its row within 2 seconds, or within 30 seconds
-  under RTN's polling fallback, without opening the preferences or reloading the extension.
+- A timer that appears while Greenlight runs has its row once the next read completes, without
+  opening the preferences or reloading the extension: within 2 seconds when systemd answers
+  promptly, or at the next poll under RTN's polling fallback.
 - A timer that systemd no longer lists loses its row at the next read.
 - Hiding a routine removes its row, its lines, and its part in the dot at once, without waiting
   for a read. A reply already on its way brings none of them back. Un-hiding one reads the timers
   again.
 - A transient timer (`systemd-run --user --on-active=…`) is a routine like any other for as long
-  as systemd lists it.
+  as systemd lists it. One that comes and goes between two reads is never seen.
+- A row that goes takes its lines with it, and drops the wait for its **Run now**: a late answer
+  adds nothing to a row that comes back under the same name.
 
 ## Failure notifications
 
@@ -76,9 +80,14 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
   there shows its row and the dot, and does not notify. The next failed run does.
 - A timer that systemd unloads and lists again keeps its baseline: a failed run that is newer than
   the last one read notifies. Greenlight forgets the baseline when the routine is hidden, when
-  **Show routines** is turned off, or when the extension stops.
+  **Show routines** is turned off, or when the extension stops. So a run that failed while
+  **Show routines** was off does not notify when it is turned on again.
 - A run already notified does not notify again, whatever is hidden, shown, or turned off and on
   in between, until the extension stops.
+- A run two shown timers share notifies under the first name in plain name order, as in RTN,
+  whatever their order in the menu.
+- Hiding a routine, or turning **Show routines** off, stops later notifications. One already
+  delivered stays, and still opens the logs.
 
 ## Menu
 
@@ -88,21 +97,24 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
 - Until the first read answers or fails, the section is absent: RTN's `Reading systemd…` line is
   gone, so the section does not flash on a computer without routines. RTN's `No watched routine is
   loaded by systemd.` line is gone too.
-- When systemd's bus name has no owner and Greenlight has read no routine since the connection
-  opened, the section is absent: a computer without a systemd user instance has no routine. Once
-  a routine has a row, losing the name dims the rows under `systemd is not running`, as in RTN.
+- When systemd's bus name has no owner, the section shows only if at least one row is left: the
+  rows are dimmed under `systemd is not running`, as in RTN. Without a row, it is absent: a computer
+  without a systemd user instance has no routine.
+- A connection to the bus that closes unexpectedly is a failed read as a whole, not a missing
+  owner, even when GIO reports the name as vanished too.
 - A first read that fails for any other reason shows the heading and `Could not read systemd:
   <cause>`. A shown timer whose own first read fails shows `Could not read <name>: <cause>` under
   the heading. Both are RTN's rules.
 - **Order**: the **Failed** routines come first, then the others, each group sorted by name. A
   stale row counts with the state it shows.
-- While the menu is open, a routine keeps the group it had when the menu opened, so a row does not
-  move under the pointer, or away from the user who just pressed its **Run now**. A routine that
-  appears while the menu is open joins the group of its state. The groups are computed again when
-  the menu opens.
+- While the menu is open, a routine keeps the group it had when the menu opened, so a change of
+  state never moves a row under the pointer, or away from the user who just pressed its **Run
+  now**. A routine that appears or comes back while the menu is open joins the group of its state;
+  that, or a row that goes, can move the others. The groups are computed again when the menu opens.
 - The rest of the section is RTN's: the scroll area as tall as six single-line rows, the
-  separators, the keyboard focus, and hiding while quick open has text. A read keeps the scroll
-  position of the area.
+  separators, the keyboard focus, and hiding while quick open has text. The area is at its
+  top each time the menu opens. A read then keeps its scroll position, as far as the rows left
+  allow and as keeping the focused button in view requires.
 
 ## Preferences
 
@@ -116,14 +128,16 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
   positions.
 - The timers are read once when the window opens, as in RTN, whether **Show routines** is on or
   off, with the row `Reading systemd timers…` meanwhile.
-- A hidden timer that systemd does not list keeps a row, its switch off, subtitled `Not loaded by
+- A hidden timer that is not among the routines read (systemd does not list it, or lists it with
+  another load state than `loaded`) keeps a row, its switch off, subtitled `Not loaded by
   systemd`, so it can be un-hidden. Once un-hidden and saved, it has no row the next time the
   window opens, unless systemd lists it.
 - With no timer listed, the row `No systemd user timers` shows, as in RTN, after the rows of the
   hidden timers if any.
 - When systemd could not be read, the row `Could not read systemd timers` shows, as in RTN, then
   one row per hidden timer, its switch off, subtitled `Stored; not read from systemd`.
-- A timer that appears while the window is open has no row in it, and a save leaves it shown.
+- A timer that is neither hidden nor in that one read has no row in the window, and a save leaves
+  it shown.
 
 ### Unsaved changes
 
@@ -132,8 +146,8 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
   unsaved changes when either differs, the set being compared whatever its order.
 - The hidden set is the timers whose switch is off. While the read is still running, it is the
   stored one, so saving another tab, or **Show routines** alone, keeps `hidden-routines` as stored.
-- A save writes both settings in one batch, and the extension acts on the pair, never on one of
-  them alone.
+- A save writes only the setting that changed, as TAB says, or both in one batch. The extension
+  reads both each time either changes.
 
 ## Out of scope
 
@@ -162,16 +176,24 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
     - the order: failed first, by name in each group, a stale failed row; with the menu open, a
       routine that fails or recovers keeps its group, and a new one joins the group of its state;
     - whether the section shows: before the first read, with no routine, with every routine
-      hidden, without an owner before and after a routine was read, and with a failed first read;
+      hidden, without an owner with and without a row left, and with a failed first read;
+    - which entries of systemd's list are read: loaded and inactive, another load state, hidden;
     - failures: a timer that appears already failed does not notify, and its next failed run does;
       a timer unloaded and listed again with a newer failed run notifies; one hidden, then
-      un-hidden, starts from a quiet baseline; a run already notified never notifies twice;
+      un-hidden, starts from a quiet baseline, and so do all after **Show routines** is turned off
+      and on, a run that failed meanwhile included; a run already notified never notifies twice;
     - `planChanges`: each of the two settings alone, both, neither, and a read still running.
   - In the headless GNOME Shell, against the systemd mock, with default settings:
     - every mock timer has a row, the failed one first, and the dot shows;
     - a timer added to the mock while the shell runs gets its row within 2 seconds; when it is
       added already failed, no notification shows; its next failed run notifies;
     - a timer removed from the mock loses its row;
+    - with the menu closed, a timer added after a read that found none, and one added after every
+      routine was hidden, each get a row; the first again with `Subscribe()` refused, at the next
+      poll;
+    - the mock's call log shows no property read of a hidden timer;
+    - with a `GetUnit` reply held, hiding the failed timer removes its row, its lines, and the dot
+      before the reply is released, and none comes back after; the same with **Show routines** off;
     - hiding the failed timer through the preferences' save removes its row and the dot; un-hiding
       it brings them back without a notification;
     - turning **Show routines** off removes the section and the dot, and the mock then sees
@@ -179,9 +201,13 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
     - with no timer, and with no owner for systemd's name since the start, no section and no
       doubled separator show;
     - with eight timers, one failed and last by name, the failed row is visible without scrolling,
-      **Preferences…** stays in view on a 1280×600 monitor, and a read keeps the scroll position;
+      **Preferences…** stays in view on a 1280×600 monitor, a read keeps the scroll position, and
+      reopening the menu starts at the top;
     - **Run now** on the failed row, with the menu open, leaves the row in place while it runs and
       after it succeeds; at the next opening the row is back in name order.
+    - with a stored hidden timer and the preferences' list reply held, saving **Show routines** alone
+      keeps `hidden-routines`; once released, the rows are insensitive while the switch is off, and
+      no banner shows; the same with a failed read.
     Screenshots, and no `JS ERROR` or `JS WARNING` in the log.
   - `scripts/screenshots.sh` runs with default routine settings except one hidden timer;
     `menu.png` shows the failed routine first, and `preferences-routines.png` both groups.
@@ -196,7 +222,9 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
     list's entries (unit name and load state), applied before `readUnit`. `_apply()` no longer
     compares with a list of patterns. `start()` and the job waits are unchanged.
   - `src/routines.js`: `FailureTracker.observe(routines, watched)` prunes by the watched list
-    today. It takes what is hidden instead, and an unloaded timer stays known. `headingLines` loses
+    today. It takes what is hidden instead, and an unloaded timer stays known. Turning **Show
+    routines** off needs its own call, which clears the baselines and the runs seen but keeps the
+    runs notified. `headingLines` loses
     two lines; `normalizeWatched` and `sameWatched` serve the hidden list, under names that say so.
     The preferences keep `sortRoutines`; the menu's order is a new pure function that takes the
     groups fixed when the menu opened.
@@ -205,4 +233,6 @@ of the **Routines** tab. Where RTN says *watched routine*, read *shown routine*,
   - `src/changes.js` adds the two keys under `ROUTINES_TAB`. The rows of a failed read still give
     the hidden set, since they list every stored timer.
   - `scripts/screenshots/systemd-mock` already adds and removes a timer on request (`add`,
-    `remove`), with `UnitNew` and `UnitRemoved`.
+    `remove`), with `UnitNew` and `UnitRemoved`. It does not log property reads yet, and lists
+    every timer as `loaded`.
+  - `headingLines` tests `noOwner` before `error` today: a closed connection must win.
