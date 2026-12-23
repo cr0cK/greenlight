@@ -1,6 +1,6 @@
 ---
 code: RTN2
-status: draft
+status: active
 version: v1.7
 created: 2026-12-23
 builds-on: RTN, TAB
@@ -11,6 +11,7 @@ replaces:
   - "RTN §Preferences: the groups, what a switch means, and the stored setting (kept: the rows' texts, the single read, the read error)"
   - "RTN §Menu: when the section shows, its order, `Reading systemd…`, and `No watched routine is loaded by systemd.` (kept: the rest)"
   - "RTN §Failure notifications: when a routine's baseline starts and ends (kept: the rest)"
+  - "RTN §Out of scope: a setting to turn the failure notifications or the dot off (kept: the rest)"
   - "TAB §Tabs: what the Routines tab holds (kept: the other tabs)"
   - "TAB §Unsaved changes: the setting of the Routines tab (kept: the rest)"
 tracking: "#105"
@@ -107,7 +108,8 @@ RTN2 builds on RTN and TAB, whose rules all still apply except the parts its fro
   rows are dimmed under `systemd is not running`, as in RTN. Without a row, it is absent: a computer
   without a systemd user instance has no routine.
 - A connection to the bus that closes unexpectedly is a failed read as a whole, not a missing
-  owner, even when GIO reports the name as vanished too.
+  owner, even when GIO reports the name as vanished too. While the connection is open, a missing
+  owner wins over the error of an earlier read.
 - A first read that fails for any other reason shows the heading and `Could not read systemd:
   <cause>`. A shown timer whose own first read fails shows `Could not read <name>: <cause>` under
   the heading. Both are RTN's rules.
@@ -159,10 +161,12 @@ RTN2 builds on RTN and TAB, whose rules all still apply except the parts its fro
 
 - A pattern or a rule that hides several timers at once, such as every timer of the distribution.
 - A setting to hide a routine from the menu but keep its notifications, or the reverse.
+- A setting to turn the failure notifications or the dot off while the rows stay: only **Show
+  routines** and hiding a routine turn them off, with the rows.
 - Hiding a routine from its row in the menu.
 - A timer file that is not loaded: a disabled timer nothing refers to, or one whose file systemd
   refuses (load state `bad-setting` or `error`), has no row.
-- RTN's own out of scope stands.
+- The rest of RTN's own out of scope stands.
 
 ## Plans
 
@@ -181,6 +185,9 @@ RTN2 builds on RTN and TAB, whose rules all still apply except the parts its fro
       routine that fails or recovers keeps its group, and a new one joins the group of its state;
     - whether the section shows: before the first read, with no routine, with every routine
       hidden, without an owner with and without a row left, and with a failed first read;
+    - the line under the heading, with and without a row left: a closed connection whose name
+      vanished too gives the read error, and an owner lost after a failed read gives RTN's missing
+      owner;
     - which entries of systemd's list are read: loaded and inactive, another load state, hidden;
     - failures: a timer that appears already failed does not notify, and its next failed run does;
       a timer unloaded and listed again with a newer failed run notifies; one hidden, then
@@ -205,8 +212,9 @@ RTN2 builds on RTN and TAB, whose rules all still apply except the parts its fro
     - with no timer, and with no owner for systemd's name since the start, no section and no
       doubled separator show;
     - with eight timers, one failed and last by name, the failed row is visible without scrolling,
-      **Preferences…** stays in view on a 1280×600 monitor, a read keeps the scroll position, and
-      reopening the menu starts at the top;
+      **Preferences…** stays in view on a 1280×600 monitor, a read keeps the scroll position, both
+      with no button focused and with a button of the last row focused, and reopening the menu
+      starts at the top;
     - **Run now** on the failed row, with the menu open, leaves the row in place while it runs and
       after it succeeds; at the next opening the row is back in name order.
     - with a stored hidden timer and the preferences' list reply held, saving **Show routines** alone
@@ -239,4 +247,9 @@ RTN2 builds on RTN and TAB, whose rules all still apply except the parts its fro
   - `scripts/screenshots/systemd-mock` already adds and removes a timer on request (`add`,
     `remove`), with `UnitNew` and `UnitRemoved`. It does not log property reads yet, and lists
     every timer as `loaded`.
-  - `headingLines` tests `noOwner` before `error` today: a closed connection must win.
+  - `headingLines` tests `noOwner` before `error` today, and a closed connection must win. Swapping
+    the two tests is wrong: losing the owner does not clear `error`, so the error of an earlier read
+    would hide the missing owner. The watcher needs to tell a closed connection from a failed read.
+  - `_renderRoutines()` rebuilds the rows, then gives the focus back to the new button, whose
+    `key-focus-in` scrolls to an item that may have no allocation yet: the list could jump at each
+    read. Check it first in the headless GNOME Shell.
