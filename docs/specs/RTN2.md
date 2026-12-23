@@ -76,8 +76,9 @@ RTN2 builds on RTN and TAB, whose rules all still apply except the parts its fro
   again.
 - A transient timer (`systemd-run --user --on-active=…`) is a routine like any other for as long
   as systemd lists it. One that comes and goes between two reads is never seen.
-- A row that goes takes its lines with it, and drops the wait for its **Run now**: a late answer
-  adds nothing to a row that comes back under the same name.
+- A row that goes takes its lines with it, and forgets its **Run now**: the job goes on in systemd,
+  and its late answer adds nothing to a row that comes back under the same name, whose **Run now**
+  can be pressed at once.
 
 ## Failure notifications
 
@@ -91,8 +92,8 @@ RTN2 builds on RTN and TAB, whose rules all still apply except the parts its fro
   **Show routines** was off does not notify when it is turned on again.
 - A run already notified does not notify again, whatever is hidden, shown, or turned off and on
   in between, until the extension stops.
-- A run two shown timers share notifies under the first name in plain name order, as in RTN,
-  whatever their order in the menu.
+- A run two shown timers share notifies once, as in RTN: under the first name, in plain name order
+  whatever the menu's order, among the timers whose read first shows it after their baseline.
 - Hiding a routine, or turning **Show routines** off, stops later notifications. One already
   delivered stays, and still opens the logs.
 
