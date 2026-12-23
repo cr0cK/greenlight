@@ -78,7 +78,7 @@ RTN2 builds on RTN and TAB, whose rules all still apply except the parts its fro
   as systemd lists it. One that comes and goes between two reads is never seen.
 - A row that goes takes its lines with it, and forgets its **Run now**: the job goes on in systemd,
   and its late answer adds nothing to a row that comes back under the same name, whose **Run now**
-  can be pressed at once.
+  follows the state it shows, as in RTN.
 
 ## Failure notifications
 
