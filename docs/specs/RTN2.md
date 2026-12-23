@@ -4,6 +4,7 @@ status: draft
 version: v1.7
 created: 2026-12-23
 builds-on: RTN
+tracking: "#105"
 ---
 
 # Greenlight — RTN2 specification
