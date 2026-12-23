@@ -134,7 +134,7 @@ A routine's state is the first of these that applies, from its timer and its ser
   service paths again.
 - When the name loses its owner, every row turns stale (dimmed, see **Menu**). When it gets one
   back, Greenlight subscribes again, resolves the paths again, and re-reads. A reply that arrives
-  after the owner changed is dropped.
+  after the owner or the set of hidden timers changed is dropped.
 - A `Subscribe()` error switches to the polling of RTN-P1's fallback, without marking rows
   stale. systemd sends `JobRemoved` to the caller of a job even without a subscription, so
   **Run now** works the same under that fallback.
