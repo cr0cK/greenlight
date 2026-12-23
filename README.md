@@ -12,7 +12,7 @@ Greenlight answers both from one click in the top bar. You don't need a browser 
 dashboard, and it stores no token.
 
 <p align="center">
-  <img src="docs/screenshots/menu.png" alt="Greenlight menu listing pull requests grouped by owner, with CI badges, above the Claude, Codex, and Antigravity quota gauges and the watched routines" width="49%">
+  <img src="docs/screenshots/menu.png" alt="Greenlight menu listing pull requests grouped by owner, with CI badges, above the Claude, Codex, and Antigravity quota gauges and the routines with the failed sync-mail timer first" width="49%">
   <img src="docs/screenshots/quick-open.png" alt="Quick open listing one number in three repositories, newest first, with a pull request preview with its CI bar and description" width="49%">
 </p>
 
@@ -24,9 +24,9 @@ dashboard, and it stores no token.
   windows, each with a pace mark that shows whether you spend faster than the window allows,
   and an alert at your threshold. Add your own agent commands, such as a wrapper on another
   subscription, to read their quota too.
-- **Routines.** The systemd user timers you pick, in the menu: how each one's last run ended
-  and when it runs next, with **Run now** and **View logs** buttons. A failed run sends a
-  notification and puts a red dot on the panel icon.
+- **Routines.** All your systemd user timers appear by default, with failed routines first.
+  See how each run ended and when the next is due, **Run now**, or **View logs**. A failed
+  run sends a notification and puts a red dot on the panel icon.
 - **Quick open.** <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd>, type `api 42`, check the
   preview, and press Enter.
 - **No credentials.** Greenlight reuses `gh` and each agent's own CLI. It never reads, stores,
@@ -36,7 +36,7 @@ dashboard, and it stores no token.
 
 - GNOME Shell 49, 50 or 51
 - GitHub CLI (gh), authenticated for the account and host you want to monitor
-- Optional, for routines: systemd user timers (`systemctl --user list-timers`)
+- Optional, for routines: systemd user timers (`systemctl --user list-timers --all`)
 - Optional, for agent quotas: Claude Code on a Claude subscription, the Codex CLI signed in with ChatGPT, and/or the Antigravity CLI (`agy`) signed in with Google
 
 Check the GitHub CLI session with:
@@ -83,8 +83,8 @@ Open **Preferences** from the menu. It has four tabs, **Pull requests**, **Agent
    read another command's quota, such as a wrapper that runs Claude Code on another
    subscription, add it under **Custom agents** with **+**: type its name or path, pick the
    quota type of the agent it runs, and press Enter.
-5. On **Routines**, turn on the systemd user timers you want in the menu. Nothing is watched by
-   default.
+5. On **Routines**, turn off individual timers under **Timers** to hide them, or turn off
+   **Show routines** to hide the whole section and stop failure alerts.
 6. Once something changed, a banner at the top of every tab names the tabs with unsaved changes.
    Click **Save** in it, or press <kbd>Ctrl</kbd>+<kbd>S</kbd>. One save applies every tab, and the
    window stays open. Closing the window drops what was not saved.
@@ -97,7 +97,7 @@ Until you configure owners, Greenlight watches every repository `gh` can see.
 
 <p align="center">
   <img src="docs/screenshots/preferences-agents.png" alt="Greenlight preferences, Agents tab: the Claude, Codex, and Antigravity switches, refresh interval, notification threshold, and a custom agent" width="32%">
-  <img src="docs/screenshots/preferences-routines.png" alt="Greenlight preferences, Routines tab: one switch per systemd user timer, with its description and next run" width="32%">
+  <img src="docs/screenshots/preferences-routines.png" alt="Greenlight preferences, Routines tab with Show routines on and individual timer switches under Timers, with systemd-tmpfiles-clean off" width="32%">
   <img src="docs/screenshots/preferences-about.png" alt="Greenlight preferences, About tab: the installed version and the source code link" width="32%">
 </p>
 
@@ -173,8 +173,20 @@ threshold as `claude-work weekly quota at 84 %`.
 
 ### Routines
 
-The **Routines** section lists the timers you turned on, by name, below the agent quotas. Each
-row shows:
+By default, **Routines** shows every timer your systemd user instance has loaded that starts a
+service, including inactive timers and timers supplied by your distribution. New timers appear
+automatically. Failed routines come first, with each group sorted by name. A routine that fails
+or recovers while the menu is open stays in its group until you reopen the menu.
+
+**After the update**, every routine shows. Greenlight does not convert your old selection.
+In **Preferences → Routines → Timers**, turn off the timers you want to hide. A hidden timer
+has no menu row, notification, or red dot. Greenlight remembers that choice even if the timer
+disappears and comes back under the same name.
+
+Turn off **Show routines** to remove the section and stop all routine alerts and checks outside
+Preferences. Your individual timer choices stay saved.
+
+Each row shows the following details.
 
 - **The last run**: a green check and `ran 4 min ago`, a red cross and `failed 12 min ago · exit
   code 1`, a yellow dot and `running since 12:02`, or a grey dash for a run skipped by a
@@ -195,21 +207,23 @@ notification names the status and the command to run. Both buttons take the keyb
 
 With more than six routines the rows scroll. The section hides while quick open has text.
 
-**Failures.** Each failed run you watch sends one notification, `nightly-report failed`, with the
-cause and the time of the run (`exit code 1 · 03:12`); clicking it opens the logs as **View logs**
-does, or says why they did not open. A red dot sits on the top right corner of the panel icon,
-and its accessible name reads `Greenlight, a routine failed`, while a watched routine is failed;
-it goes away with the failure (the next run, `systemctl --user reset-failed`, or the routine no
-longer watched), never by opening the menu. Greenlight notifies the failures it sees: a routine
-that is already failed when Greenlight starts or when you start watching it shows the dot but
-does not notify, and a run that fails and is followed by another before Greenlight reads (within a
-second, or 30 seconds without systemd's signals) is not seen.
+**Failures.** Each new failed run Greenlight sees sends one notification, such as
+`nightly-report failed`, with the cause and time (`exit code 1 · 03:12`). Click it to open the
+logs. While any shown routine is failed, a red dot appears on the panel icon and its accessible
+name reads `Greenlight, a routine failed`. Opening the menu leaves the dot in place.
 
-Greenlight reads systemd's own D-Bus API and never creates, edits, enables, disables, or stops a
-unit; its only write is **Run now**. It listens to systemd only
-while a routine is watched, and updates a row within a second of a change. A row dims when systemd
-cannot be read, and the section says why. systemd keeps its history in memory: after your systemd
-restarts (a new login without lingering), a routine reads `no run recorded` until it runs.
+A failure already present when a routine first appears, when you show it again, or when
+Greenlight starts shows the dot without sending a notification. If systemd unloads a timer and
+lists it again, Greenlight remembers its last run and reports a newer failure.
+
+Greenlight listens for changes through systemd's D-Bus API while **Show routines** is on, even
+when the list is empty. It reads at most once per second in response to signals, or polls every
+30 seconds if it cannot subscribe. A failure followed by another run between reads goes unseen.
+If a read fails, the affected rows dim and the section says why.
+
+Greenlight never creates, edits, enables, disables, or stops a unit. Its only write is **Run now**.
+Systemd keeps its history in memory, so after your user instance restarts (a new login without
+lingering), a routine reads `no run recorded` until it runs.
 
 ### When something goes wrong
 

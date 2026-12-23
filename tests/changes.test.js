@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
     bannerTitle,
     classifyShortcut,
+    hiddenFromSwitches,
     normalizationsAtOpen,
     planChanges,
     sameShortcut,
@@ -33,7 +34,8 @@ const opened = () => ({
     customAgents: [],
     quotaInterval: 60,
     threshold: 80,
-    routines: ['nightly-report.timer'],
+    routinesEnabled: true,
+    hiddenRoutines: ['nightly-report.timer'],
 });
 const stored = opened().owners;
 const plan = (shown, baseline = opened(), pending = new Set(), storedOwners = stored) =>
@@ -225,31 +227,55 @@ test('the banner names the tabs in tab order', () => {
         'Unsaved changes in Pull requests, Agents, and Routines');
 });
 
-test('a switched timer is a change of Routines, saved sorted', () => {
-    const shown = change({routines: ['sync-mail.timer', 'nightly-report.timer']});
+test('Show routines alone changes only routines-enabled', () => {
+    const off = change({routinesEnabled: false});
+    assert.deepEqual(plan(off).tabs, ['Routines']);
+    assert.deepEqual(plan(off).writes, [{key: 'routines-enabled', value: false}]);
+    assert.deepEqual(plan(opened(), off).writes, [{key: 'routines-enabled', value: true}]);
+});
+
+test('hiding timers writes only their normalized names, and the last can be unhidden', () => {
+    const shown = change({hiddenRoutines: ['sync-mail.timer', 'nightly-report.timer', 'sync-mail.timer', 'x.service']});
     assert.deepEqual(plan(shown).tabs, ['Routines']);
     assert.deepEqual(plan(shown).writes, [
-        {key: 'watched-routines', value: ['nightly-report.timer', 'sync-mail.timer']},
+        {key: 'hidden-routines', value: ['nightly-report.timer', 'sync-mail.timer']},
     ]);
-    assert.deepEqual(plan(change({routines: []})).writes, [{key: 'watched-routines', value: []}]);
+    assert.deepEqual(plan(change({hiddenRoutines: []})).writes, [{key: 'hidden-routines', value: []}]);
 });
 
-test('the order of the switched timers is not a change, and switching one back clears it', () => {
-    const baseline = change({routines: ['b.timer', 'a.timer']});
-    assert.deepEqual(plan(change({routines: ['a.timer', 'b.timer']}), baseline), {tabs: [], writes: [], invalidShortcut: false});
-    const switched = change({routines: ['b.timer', 'a.timer', 'c.timer']});
-    assert.deepEqual(plan(switched, baseline).tabs, ['Routines']);
-    assert.deepEqual(plan(change({routines: ['b.timer', 'a.timer']}), baseline).tabs, []);
+test('changing both routine settings writes them together under one tab', () => {
+    const result = plan(change({routinesEnabled: false, hiddenRoutines: ['b.timer', 'a.timer']}));
+    assert.deepEqual(result.tabs, ['Routines']);
+    assert.deepEqual(result.writes, [
+        {key: 'routines-enabled', value: false},
+        {key: 'hidden-routines', value: ['a.timer', 'b.timer']},
+    ]);
 });
 
-test('a save from another tab keeps the watched timers as stored', () => {
-    const changes = plan(change({threshold: 90}));
+test('switches restored in a different order leave Routines clean', () => {
+    const baseline = change({hiddenRoutines: ['b.timer', 'a.timer']});
+    const hiddenRoutines = hiddenFromSwitches(baseline.hiddenRoutines, [
+        ['a.timer', false], ['new.timer', true], ['b.timer', false],
+    ]);
+    assert.deepEqual(plan(change({hiddenRoutines}), baseline),
+        {tabs: [], writes: [], invalidShortcut: false});
+});
+
+test('saving before the timer read answers preserves hidden timers, including on another tab', () => {
+    const hiddenRoutines = hiddenFromSwitches(opened().hiddenRoutines, null);
+    const off = change({routinesEnabled: false, hiddenRoutines});
+    assert.deepEqual(plan(off).writes, [{key: 'routines-enabled', value: false}]);
+    const changes = plan(change({threshold: 90, hiddenRoutines}));
     assert.deepEqual(changes.tabs, ['Agents']);
     assert.deepEqual(changes.writes, [{key: 'agent-quota-threshold', value: 90}]);
+    // The stored row arrives after the save, on either success or failure.
+    const loaded = hiddenFromSwitches(opened().hiddenRoutines, [['nightly-report.timer', false]]);
+    assert.deepEqual(plan({...off, hiddenRoutines: loaded}, off).tabs, []);
+    assert.deepEqual(hiddenFromSwitches(opened().hiddenRoutines, [['nightly-report.timer', true]]), []);
 });
 
 test('Routines joins the other tabs in tab order', () => {
-    const changes = plan(change({author: 'monalisa', threshold: 90, routines: []}));
+    const changes = plan(change({author: 'monalisa', threshold: 90, hiddenRoutines: []}));
     assert.deepEqual(changes.tabs, ['Pull requests', 'Agents', 'Routines']);
     assert.equal(bannerTitle(changes.tabs), 'Unsaved changes in Pull requests, Agents, and Routines');
 });

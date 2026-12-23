@@ -1,5 +1,5 @@
 // The D-Bus client of the routines: reads the user's systemd timers and their services over a
-// connection of its own to the session bus, and keeps the watched ones up to date. Shared by the
+// connection of its own to the session bus, and keeps the shown ones up to date. Shared by the
 // extension (which watches) and the preferences (which read once). Never creates, edits, enables,
 // disables, or stops a unit: its one write is the start of a routine's service. It also starts the
 // terminal of View logs.
@@ -8,7 +8,18 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 import {findCli} from './agents.js';
-import {JobWait, NO_ANSWER_REASON, TERMINAL_WATCH_MS, chooseTerminal, terminalErrorText, terminalExitText, withinTerminalWatch} from './routines.js';
+import {
+    JobWait,
+    NO_ANSWER_REASON,
+    TERMINAL_WATCH_MS,
+    chooseTerminal,
+    relevantManagerSignal,
+    sameHidden,
+    shouldReadTimer,
+    terminalErrorText,
+    terminalExitText,
+    withinTerminalWatch,
+} from './routines.js';
 
 const BUS_NAME = 'org.freedesktop.systemd1';
 const MANAGER_PATH = '/org/freedesktop/systemd1';
@@ -160,17 +171,18 @@ async function readUnit(connection, entry, cancellable, hooks) {
 }
 
 /**
- * Reads the timers that match `patterns` (`['*.timer']` for all of them) that activate a
+ * Lists all timers and reads those accepted by `include(unit, loadState)` that activate a
  * service. Returns one entry per timer, `{unit, raw, timerPath, servicePath}` when it read or
  * `{unit, error, timerPath}` when its own read failed; rejects when the timer list itself cannot
  * be read. `hooks` (optional) hears, for a timer unit, each of its object paths (`path(timer,
  * path)`) and its service's name (`service(timer, name)`) as soon as it is known, before the
  * properties are read, so a listener can exist before the read.
  */
-export async function readTimers(connection, patterns, cancellable, hooks = null) {
+export async function readTimers(connection, include, cancellable, hooks = null) {
     const reply = await call(connection, MANAGER_PATH, MANAGER, 'ListUnitsByPatterns',
-        new GLib.Variant('(asas)', [[], patterns]), '(a(ssssssouso))', cancellable);
-    const entries = reply.get_child_value(0).deepUnpack();
+        new GLib.Variant('(asas)', [[], ['*.timer']]), '(a(ssssssouso))', cancellable);
+    const entries = reply.get_child_value(0).deepUnpack()
+        .filter(([unit, , loadState]) => include(unit, loadState));
     const results = await Promise.all(entries.map(async entry => {
         const unit = entry[0];
         try {
@@ -252,29 +264,30 @@ function watchTerminal(process, service, terminal, parent, onFailure, started) {
 }
 
 /**
- * Reads every timer once, over a connection of its own, without `Subscribe()`: the preferences'
+ * Reads every loaded timer once, over a connection of its own, without `Subscribe()`: the preferences'
  * list. Rejects when systemd cannot be read.
  */
 export async function readAllTimers(cancellable) {
     const connection = await openConnection(cancellable);
     try {
-        return await readTimers(connection, ['*.timer'], cancellable);
+        return await readTimers(connection, (_unit, loadState) => loadState === 'loaded', cancellable);
     } finally {
         closeConnection(connection);
     }
 }
 
 /**
- * Keeps the watched routines up to date. `onChange` runs after every change of what it holds:
+ * Keeps shown routines up to date. `onChange` reports asynchronous updates to
  * `routines` (unit to `{raw, stale}`), `firstRead`, `error` (the cause of a failed read as a
  * whole), `failures` (unit to the cause of its own failed read), and `noOwner` (systemd's bus
- * name has no owner). The connection to the session bus, the
- * `Subscribe()`, and every listener exist only while at least one routine is watched.
+ * name has no owner). While enabled, the subscription also discovers new timers when there
+ * are no rows. `closed` distinguishes a lost connection from a missing owner.
  */
 export class RoutineWatcher {
     constructor(onChange) {
         this._onChange = onChange;
-        this._watched = [];
+        this.enabled = false;
+        this.hidden = [];
         // Never reset: a late reply compares it with the value it started with.
         this._generation = 0;
         this._ownerEpoch = 0;
@@ -287,6 +300,7 @@ export class RoutineWatcher {
         this.error = null;
         this.failures = new Map();
         this.noOwner = false;
+        this.closed = false;
         this._connection = null;
         this._session = null;
         this._readCancellable = null;
@@ -299,66 +313,52 @@ export class RoutineWatcher {
         // The starts waiting for their job to end.
         this._jobs = new Set();
         this._pathSignals = new Map();
-        // Per watched timer, the name of its service, once known.
+        // Per shown timer, the name of its service, once known.
         this._serviceOf = new Map();
-        // Per watched timer, the object paths of its timer and service that it listens to.
+        // Per shown timer, the object paths of its timer and service that it listens to.
         this._unitPaths = new Map();
     }
 
-    get watched() {
-        return this._watched;
-    }
-
-    /** Sets the watched timer units. The first one opens the connection, the last one closes it. */
-    setWatched(units) {
-        const same = units.length === this._watched.length &&
-            units.every(unit => this._watched.includes(unit));
-        if (same)
+    /** Apply both settings synchronously so the caller can redraw before a new read answers. */
+    configure({enabled, hidden}) {
+        if (this.enabled === enabled && sameHidden(this.hidden, hidden))
             return;
-        this._watched = [...units];
-        if (units.length === 0) {
+        this.enabled = enabled;
+        this.hidden = [...hidden];
+        if (!enabled) {
             this._close();
-            this._onChange();
             return;
         }
         if (!this._session) {
             reportFailure(this._open());
             return;
         }
-        // The list changed: a read in flight answers for the old one.
-        for (const unit of [...this.failures.keys()]) {
-            if (!units.includes(unit))
-                this.failures.delete(unit);
-        }
-        for (const unit of [...this.routines.keys()]) {
-            if (!units.includes(unit))
-                this.routines.delete(unit);
-        }
-        for (const unit of [...this._unitPaths.keys()]) {
-            if (!units.includes(unit))
-                this._unitPaths.delete(unit);
-        }
-        for (const unit of [...this._serviceOf.keys()]) {
-            if (!units.includes(unit))
-                this._serviceOf.delete(unit);
+
+        // Even a partial read can already have added listeners. Keep a shared service path
+        // while any remaining timer uses it.
+        this._invalidate();
+        for (const unit of hidden) {
+            this.failures.delete(unit);
+            this.routines.delete(unit);
+            this._unitPaths.delete(unit);
+            this._serviceOf.delete(unit);
         }
         this._syncSubscriptions();
-        this._invalidate();
-        if (this._connection && !this.noOwner)
+        if (this._connection && !this.noOwner && !this.closed)
             reportFailure(this._read());
-        this._onChange();
     }
 
     /** Reads again, as when the menu opens; a connection that failed to open is tried again. */
     refresh() {
-        if (this._watched.length > 0 && !this._session)
+        if (this.enabled && !this._session)
             reportFailure(this._open());
-        else if (this._connection && !this.noOwner)
+        else
             this._request();
     }
 
     destroy() {
-        this._watched = [];
+        this.enabled = false;
+        this.hidden = [];
         this._close();
     }
 
@@ -371,7 +371,7 @@ export class RoutineWatcher {
         } catch (error) {
             if (this._session !== session)
                 return;
-            // No connection: the next menu opening, or a new watched list, tries again.
+            // No connection: the next menu opening, or a change of settings, tries again.
             this._session = null;
             this.firstRead = true;
             this.error = errorMessage(error);
@@ -386,8 +386,12 @@ export class RoutineWatcher {
         session.closedId = connection.connect('closed', (_connection, remotePeerVanished, error) => {
             if (this._session !== session || this._connection !== connection)
                 return;
-            // Not closed by Greenlight: nothing more can be read.
+            // The name watch may also report the owner gone, in either order.
+            this.closed = true;
+            this._ownerEpoch++;
             this._invalidate();
+            this._dropJobs();
+            this._stopPolling();
             this._markStale();
             this.failures.clear();
             this.error = error ? errorMessage(error) : 'The session bus closed';
@@ -398,10 +402,11 @@ export class RoutineWatcher {
             BUS_NAME, MANAGER, signal, MANAGER_PATH, null, Gio.DBusSignalFlags.NONE,
             (_c, _sender, _path, _interface, _signal, parameters) => {
                 if (this._session === session)
-                    callback(parameters);
+                    callback(parameters, signal);
             });
-        const unitSignal = parameters => {
-            if (this._isRelevant(parameters.get_child_value(0).get_string()[0]))
+        const unitSignal = (parameters, signal) => {
+            const unit = parameters.get_child_value(0).get_string()[0];
+            if (relevantManagerSignal(signal, unit, this.hidden, this._serviceOf))
                 this._request();
         };
         this._managerSignals = [
@@ -422,18 +427,13 @@ export class RoutineWatcher {
             () => reportFailure(this._onOwner(session, false)));
     }
 
-    /** Whether a unit of a manager signal is a watched timer, or the service of one. */
-    _isRelevant(unit) {
-        return this._watched.includes(unit) || [...this._serviceOf.values()].includes(unit);
-    }
-
-    /** A job ended: it settles the start that asked for it, and a watched unit is read again. */
+    /** Settle jobs even for rows that disappeared, but only refresh units still shown. */
     _onJobRemoved(jobPath, unit, result) {
         for (const job of this._jobs) {
             if (job.service === unit)
                 job.removed(jobPath, result);
         }
-        if (this._isRelevant(unit))
+        if (relevantManagerSignal('JobRemoved', unit, this.hidden, this._serviceOf))
             this._request();
     }
 
@@ -449,7 +449,7 @@ export class RoutineWatcher {
     }
 
     /**
-     * Starts `service`, the service of a watched routine as its row shows it, with
+     * Starts `service`, the service of a shown routine as its row shows it, with
      * `StartUnit(service, 'fail')`, which refuses to replace a job already queued for a
      * conflicting unit. Resolves once systemd answers, with `{job}` (a promise of the job's
      * result, which has no time limit: a oneshot service's start job ends when its process exits;
@@ -492,7 +492,7 @@ export class RoutineWatcher {
     }
 
     async _onOwner(session, present) {
-        if (this._session !== session)
+        if (this._session !== session || this.closed || this._connection.is_closed())
             return;
         this._invalidate();
         this._dropJobs();
@@ -557,7 +557,7 @@ export class RoutineWatcher {
 
     /** Reads at most once per second: a request in the window reads at its end. */
     _request() {
-        if (!this._connection || this.noOwner)
+        if (!this._connection || this.noOwner || this.closed)
             return;
         if (this._throttleId || this._reading) {
             this._queued = true;
@@ -585,14 +585,14 @@ export class RoutineWatcher {
         this._readCancellable = cancellable;
         this._reading = true;
         const generation = this._generation;
-        const patterns = [...this._watched];
+        const include = (unit, loadState) => shouldReadTimer(unit, loadState, this.hidden);
         let results = null;
         let failure = null;
         try {
             // Each object path gets its listener before its properties are read, so a change
             // between the read and the end of the snapshot still reaches the watcher.
             const current = () => !cancellable.is_cancelled() && this._generation === generation;
-            results = await readTimers(this._connection, patterns, cancellable, {
+            results = await readTimers(this._connection, include, cancellable, {
                 path: (unit, path) => {
                     if (!current())
                         return;
@@ -611,7 +611,7 @@ export class RoutineWatcher {
                 return;
             failure = errorMessage(error);
         }
-        // A reply that arrives after the owner or the watched list changed is dropped.
+        // A reply that arrives after the owner or hidden set changed is dropped.
         if (cancellable.is_cancelled() || this._generation !== generation)
             return;
         this._reading = false;
@@ -622,7 +622,7 @@ export class RoutineWatcher {
             this.failures.clear();
             this.error = failure;
         } else {
-            this._apply(results, patterns);
+            this._apply(results);
         }
         this._syncSubscriptions();
         this._onChange();
@@ -631,13 +631,11 @@ export class RoutineWatcher {
     }
 
     /** Takes a read's results: a timer that is gone leaves, one that failed to read turns stale. */
-    _apply(results, patterns) {
+    _apply(results) {
         this.error = null;
         this.failures.clear();
         const answered = new Set();
         for (const result of results) {
-            if (!patterns.includes(result.unit))
-                continue;
             answered.add(result.unit);
             if (result.error !== undefined) {
                 const previous = this.routines.get(result.unit);
@@ -679,7 +677,7 @@ export class RoutineWatcher {
             }));
     }
 
-    /** Drops the listeners of paths that no watched timer or service of a read has any more. */
+    /** Drops listeners for paths no shown timer or service uses any more. */
     _syncSubscriptions() {
         if (!this._connection)
             return;

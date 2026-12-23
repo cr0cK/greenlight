@@ -90,8 +90,8 @@ gs $EXT codex-quota-enabled true
 gs $EXT agy-quota-enabled true
 # claude-work stands for a wrapper that runs Claude Code on another subscription.
 gs $EXT custom-agents '[{"command":"~/.local/bin/claude-work","type":"claude","enabled":true}]'
-# old-mirror is not loaded by systemd: the menu leaves it out, and the preferences keep its row.
-gs $EXT watched-routines "['backup-photos.timer', 'clean-downloads.timer', 'nightly-report.timer', 'old-mirror.timer', 'sync-mail.timer']"
+# Hide one distribution timer. Its switch stays off in Preferences and the other four show.
+gs $EXT hidden-routines "['systemd-tmpfiles-clean.timer']"
 gs $EXT owner-filters '[{"login":"acme","kind":"organization","enabled":true,"repositories":["acme/api-gateway","acme/web-client","acme/web-platform"]},{"login":"octo-org","kind":"organization","enabled":true,"repositories":null},{"login":"octocat","kind":"user","enabled":true,"repositories":null,"excludedRepositories":["octocat/hello-world"]}]'
 
 # The menu captures need an 800 px screen, as the menu height follows it; the preferences window
@@ -226,7 +226,8 @@ capture_window preferences-agents.png
 press_keys $RIGHT
 press_keys $RETURN
 # The Routines tab reads the mock when the window opens: it lists its timers by now.
-shell_eval "$PREFS.move_resize_frame(true, 280, 10, 720, 520)" >/dev/null
+shell_eval "$PREFS.move_resize_frame(true, 280, 10, 720, 630)" >/dev/null
+wait_for "$PREFS.get_frame_rect().height === 630"
 sleep 1.5
 capture_window preferences-routines.png
 press_keys $RIGHT
