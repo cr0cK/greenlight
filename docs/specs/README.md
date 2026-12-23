@@ -44,3 +44,5 @@ rules lists its version in the earlier one's `amended`. Mockups are in [`mockups
   notifications, and a red dot on the panel icon; tracking issue #59.
 - [`CAG`](CAG.md) (2026-11-24): custom agent commands (a wrapper on another subscription) whose
   quota Greenlight reads as Claude, Codex, or Antigravity; tracking issue #61.
+- [`RTN2`](RTN2.md) (2026-12-23): every routine shown by default, with a switch per timer to hide it
+  and one to turn the section off, and failed routines first in the menu; builds on RTN.
