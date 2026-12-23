@@ -5,6 +5,9 @@ version: v1.5
 amended: [v1.5, v1.6]
 created: 2026-11-24
 builds-on: PRM
+replaced-parts:
+  - "§Tabs: RTN2"
+  - "§Unsaved changes: RTN2"
 tracking: "#57"
 ---
 
@@ -52,8 +55,7 @@ is [`mockups/TAB.html`](mockups/TAB.html).
   switches, **Refresh every**, and **Notify at**, then CAG's **Custom agents** group, with their
   availability checks, which still start when the window opens, whatever tab is shown.
   (PREFS-AGENTS)
-- **Routines** holds RTN's **Routines** group: one switch per systemd user timer, read when the
-  window opens. (PREFS-ROUTINES)
+- **Routines** holds the groups that RTN2, **Preferences**, describes. (PREFS-ROUTINES)
 - **About** holds ABT's **Version** and **Source code** rows. It has no setting. (PREFS-ABOUT)
 - The **Save preferences** row at the bottom of the page is gone: the banner below replaces it.
 - ORD's focus moves after **Add**, **Discover accounts**, a move, or a trash icon apply only
@@ -138,10 +140,8 @@ is [`mockups/TAB.html`](mockups/TAB.html).
     text, an open or closed list, and a scroll position are not settings.
 - The settings of **Agents** are the three switches, **Refresh every**, **Notify at**, and the
   custom agents (CAG): one list setting, compared as a whole with its baseline.
-- The setting of **Routines** is the set of watched timers (RTN): its baseline is the stored
-  `watched-routines`, and it has unsaved changes when the set of switches on differs from it,
-  whatever the order. A read of systemd that is still running or that failed changes nothing: the
-  stored timers stand, and saving another tab keeps `watched-routines` as stored.
+- The settings of **Routines**, their baselines, and how they compare: RTN2, **Preferences**,
+  **Unsaved changes**.
 - **About** never has unsaved changes.
 
 ## Closing
