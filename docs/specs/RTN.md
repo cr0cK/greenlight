@@ -4,6 +4,14 @@ status: done
 version: v1.6
 created: 2026-11-24
 builds-on: TAB
+replaced-parts:
+  - "§Scope: RTN2"
+  - "§Reading systemd: RTN2"
+  - "§Updates: RTN2"
+  - "§Preferences: RTN2"
+  - "§Menu: RTN2"
+  - "§Failure notifications: RTN2"
+  - "§Out of scope: RTN2"
 tracking: "#59"
 ---
 
@@ -12,13 +20,15 @@ tracking: "#59"
 RTN shows the routines that run on this computer, the user's systemd timers, in the Greenlight
 menu next to the pull requests and the agent quotas: how each one's last run ended and when it
 runs next. It notifies a failed run, marks the panel indicator while a watched routine is
-failed, and lets the user run a routine now or read its logs. The user picks the routines to
-watch in a new **Routines** tab of the preferences. It builds on TAB, PRM, QOP, and QTA, whose
+failed, and lets the user run a routine now or read its logs. [RTN2](RTN2.md) decides which
+routines are watched, which it calls *shown*, and replaces the parts this front matter lists. RTN
+builds on TAB, PRM, QOP, and QTA, whose
 rules all still apply except the ones it changes: TAB's list of tabs and its banner text naming the
 unsaved tabs (a **Routines** tab before **About**), PRM's menu order, QTA's separators, and QOP's
 menu height (a **Routines** section after the agent quotas section, which stays in view), all
 rewritten by RTN-P1; and PRM's panel indicator (a red dot while a watched routine is failed),
-rewritten by RTN-P3. The mockup is [`mockups/RTN.html`](mockups/RTN.html).
+rewritten by RTN-P3. The mockup is [`mockups/RTN.html`](mockups/RTN.html),
+which shows the menu and the tab as they were before RTN2.
 
 ## Scope
 
@@ -29,8 +39,8 @@ rewritten by RTN-P3. The mockup is [`mockups/RTN.html`](mockups/RTN.html).
   `systemctl` output. It never creates, edits, enables, disables, or stops a unit: its only write
   is **Run now**, which asks systemd for one start of the routine's service, under the unit's own
   dependency, conflict, and restart rules.
-- Nothing is watched by default. With no watched routine, Greenlight makes no systemd call
-  outside the preferences window.
+- Which routines show by default, and when Greenlight makes no systemd call: RTN2, **Shown
+  routines**.
 - systemd keeps a routine's history in memory: after the user's systemd instance restarts (a new
   login without lingering), a routine shows **No run recorded** until it runs.
 
@@ -40,19 +50,16 @@ rewritten by RTN-P3. The mockup is [`mockups/RTN.html`](mockups/RTN.html).
   `/org/freedesktop/systemd1`, interface `org.freedesktop.systemd1.Manager`. Every call is
   asynchronous and has a 5-second timeout, except **Run now**'s `StartUnit`, which has 30
   seconds.
-- Greenlight talks to systemd over its own connection to the session bus, opened when the first
-  routine is watched and closed when the last one stops being watched or the extension is
-  disabled, not over GNOME Shell's shared one: systemd counts subscribers by bus name, so a
-  connection of its own keeps Greenlight's `Subscribe()` and `Unsubscribe()` from touching other
-  code's, and closing it ends the subscription.
-- Closing that connection, when the extension is disabled or the last routine stops being
-  watched, first detaches the watcher from it: a callback of that connection or its name watch
-  (a vanished owner, a manager signal, the connection's `closed`), even one delivered late,
-  changes no state and redraws nothing. A connection opened after it, when a routine is watched
-  again, handles its own callbacks as usual.
-- The timers are the units that `ListUnitsByPatterns([], ['*.timer'])` returns (every timer the
-  user instance has loaded, active or not) whose `Timer.Unit` ends with `.service`. A timer file
-  that is not loaded is not listed.
+- Greenlight talks to systemd over its own connection to the session bus, not over GNOME Shell's
+  shared one: systemd counts subscribers by bus name, so a connection of its own keeps
+  Greenlight's `Subscribe()` and `Unsubscribe()` from touching other code's, and closing it ends
+  the subscription. When it opens and closes: RTN2, **Updates**.
+- Closing that connection first detaches the watcher from it: a callback of that connection or
+  its name watch (a vanished owner, a manager signal, the connection's `closed`), even one
+  delivered late, changes no state and redraws nothing. A connection opened after it handles its
+  own callbacks as usual.
+- Which timers Greenlight takes: RTN2, **Shown routines**. Only those whose `Timer.Unit` ends with
+  `.service` are routines.
 - A routine's name is its timer unit name without `.timer` (`nightly-report`); its description is
   the timer's `Description`.
 - Properties are read with `org.freedesktop.DBus.Properties.GetAll`, once per interface:
@@ -117,20 +124,17 @@ A routine's state is the first of these that applies, from its timer and its ser
 
 ### Updates
 
-- Once at least one routine is watched, Greenlight watches the owner of
-  `org.freedesktop.systemd1`. While it has one, Greenlight calls the manager's `Subscribe()`,
-  listens to `PropertiesChanged` on the object paths of the watched timers and their services,
-  and to the manager's `UnitNew`, `UnitRemoved`, `JobRemoved`, and `Reloading`. These manager
-  signals concern every unit of the session, so only those whose unit (`UnitNew` and
-  `UnitRemoved`'s id, `JobRemoved`'s unit) is a watched timer or its service count, and
-  `Reloading` always does. After each signal that counts, Greenlight re-reads the watched
-  routines only (not the whole timer list), at most once per second, with a trailing read for
-  every signal that arrives during that second.
-- It also re-reads them when the menu opens, and after `Reloading(false)` resolves the unit and
+- While its connection is open, Greenlight watches the owner of `org.freedesktop.systemd1`. While
+  it has one, Greenlight calls the manager's `Subscribe()`, listens to `PropertiesChanged` on the
+  object paths of the watched timers and their services, and to the manager's `UnitNew`,
+  `UnitRemoved`, `JobRemoved`, and `Reloading`. After each signal that counts, Greenlight reads
+  again, at most once per second, with a trailing read for every signal that arrives during that
+  second. Which manager signals count, and what a read covers: RTN2, **Updates**.
+- It also reads again when the menu opens, and after `Reloading(false)` resolves the unit and
   service paths again.
 - When the name loses its owner, every row turns stale (dimmed, see **Menu**). When it gets one
   back, Greenlight subscribes again, resolves the paths again, and re-reads. A reply that arrives
-  after the owner changed or after the watched list changed is dropped.
+  after the owner or the set of hidden timers changed is dropped.
 - A `Subscribe()` error switches to the polling of RTN-P1's fallback, without marking rows
   stale. systemd sends `JobRemoved` to the caller of a job even without a subscription, so
   **Run now** works the same under that fallback.
@@ -139,50 +143,38 @@ A routine's state is the first of these that applies, from its timer and its ser
 
 ## Preferences
 
-- A **Routines** tab, between **Agents** and **About**, uses the `alarm-symbolic` icon. It holds
-  one **Routines** group, described `Show your systemd user timers in the menu. Greenlight reads
-  them from systemd and never changes a unit.` (PREFS-ROUTINES)
-- The tab starts from the stored `watched-routines`, a list of timer unit names
-  (`nightly-report.timer`). Opening the window reads the timers once, over the preferences
-  process's own session bus connection, without `Subscribe()`; while the read runs, the
-  group shows one row `Reading systemd timers…` and the stored routines stay watched.
-- Once read, the group lists the timers, sorted by name, one switch row each: the title is the
+- A **Routines** tab, between **Agents** and **About**, uses the `alarm-symbolic` icon. The groups
+  it holds, what a switch means, and the rows of the stored timers: RTN2, **Preferences**. The
+  stored settings: RTN2, **Storage**.
+- Opening the window reads the timers once, over the preferences process's own session bus
+  connection, without `Subscribe()`; while the read runs, one row reads `Reading systemd timers…`.
+- Once read, the timers are listed, sorted by name, one switch row each: the title is the
   routine's name, the subtitle its description, then ` · next <time>` with the next run as the
-  menu shows it, or nothing more when the menu shows none. A switch on means watched.
-- A stored timer that the list does not return keeps a row, its switch on, subtitled
-  `Not loaded by systemd`, so it can be switched off. (PREFS-ROUTINES)
+  menu shows it, or nothing more when the menu shows none.
 - No timer at all: one row, `No systemd user timers`, subtitled
-  `Create one with systemctl --user, then reopen Preferences.`, after the stored rows if any.
-  (PREFS-EMPTY)
+  `Create one with systemctl --user, then reopen Preferences.` (PREFS-EMPTY)
 - systemd unreachable (no owner for `org.freedesktop.systemd1`, or a failed call): one row,
-  `Could not read systemd timers`, subtitled with the D-Bus error message; stored routines keep
-  their rows, switches on, subtitled `Stored; not read from systemd`. (PREFS-ERROR)
+  `Could not read systemd timers`, subtitled with the D-Bus error message. (PREFS-ERROR)
 - The list is read once per window; there is no refresh button.
-- Under TAB, the **Routines** tab's setting is the set of watched timers. Its baseline is the
-  stored list, and it has unsaved changes when the set of switches on differs from it, whatever
-  the order. A read that is still running or that failed changes nothing, so saving another tab
-  meanwhile keeps `watched-routines` as stored. A save stores the watched names sorted.
+- The tab's unsaved changes: RTN2, **Preferences**, **Unsaved changes**.
 - TAB's banner names up to three unsaved tabs: `Unsaved changes in Pull requests, Agents, and
   Routines`.
 
 ## Menu
 
 - A **Routines** section sits below the agent quotas section, or below the pull request list
-  when that section is absent, and above **Preferences…**. It shows when at least one routine is
-  watched, and hides while quick open has text, as the quota section does. (MENU-ROUTINES,
-  MENU-TYPING)
+  when that section is absent, and above **Preferences…**. It hides while quick open has text, as
+  the quota section does. When it shows otherwise: RTN2, **Menu**. (MENU-ROUTINES, MENU-TYPING)
 - Separators: one separator between two shown neighbors among the pull request list, the quota
   section, the **Routines** section, and **Preferences…**, never two in a row. With both sections
   hidden, one separator stays between the list and **Preferences…**, as QTA says.
-- A heading reads `Routines`, then one row per watched routine, sorted by name. A watched
-  routine whose timer is no longer loaded is left out; when none is left, a dimmed line reads
-  `No watched routine is loaded by systemd.`
-- Until the first read answers, a dimmed line under the heading reads `Reading systemd…`. When
-  the first read fails as a whole, it reads `Could not read systemd: <cause>`.
+- A heading reads `Routines`, then one row per watched routine, in the order RTN2, **Menu**, gives.
+- When the first read fails as a whole, a dimmed line under the heading reads `Could not read
+  systemd: <cause>`. Before the first read answers: RTN2, **Menu**.
 - Height: the routine rows and the lines attached to them (read, start, and terminal errors) sit
   in a scroll area as tall as six single-line rows at most; with more, it scrolls on its own, and
   moving keyboard focus to a row scrolls it into view. The heading and the section-level lines
-  (`Reading systemd…`, read errors) stay outside it. Beyond that, on a short screen, the pull
+  (read errors) stay outside it. Beyond that, on a short screen, the pull
   request list gives way first, as QOP's menu height says; then the scroll area shrinks too, but
   never below min(rows, 3) single-line rows. **Preferences…** stays in view whenever the screen
   holds the menu with that floor. On a shorter screen (under about 570 px with the three quota
@@ -292,17 +284,16 @@ A routine's state is the first of these that applies, from its timer and its ser
 - Greenlight reads states, not events: a run that fails and is followed by another run before
   Greenlight reads (with D-Bus signals, within the same second; with the polling fallback of
   RTN-P1, within 30 seconds) is not observed and does not notify.
-- When the extension starts, and when a routine starts being watched, the routine's first
-  successful read is a quiet baseline: a routine already **Failed** then does not notify, even
-  when earlier reads failed. After a stale period, a failed run whose identity is newer than the
-  last one read notifies; one already known does not. A restart of the extension or
-  the session sets a new baseline; nothing is stored.
+- A routine's first successful read is a quiet baseline: a routine already **Failed** then does not
+  notify, even when earlier reads failed. When a baseline starts and ends: RTN2, **Failure
+  notifications**. After a stale period, a failed run whose identity is newer than the last one
+  read notifies; one already known does not. Nothing is stored.
 - Each routine keeps the identities of the runs it has read, and Greenlight keeps the identities
   it has notified until the extension restarts. A run shared by two watched timers notifies once,
   under the first name by sort order among the timers whose read first shows it after their
   baseline; a timer stale at that read, which sees the run later, does not notify it again. A timer
   that starts being watched on a service already watched gets its own quiet baseline. A run
-  already notified does not notify again, even when the watched list empties and fills again.
+  already notified does not notify again.
 - Each observed failed run gets its own notification, on Greenlight's one notification source.
   GNOME Shell keeps ten notifications per source, so a burst of more than ten in one read drops
   the oldest; their runs stay known and do not notify again. The dot and the menu still show
@@ -325,7 +316,8 @@ A routine's state is the first of these that applies, from its timer and its ser
   and routines from other schedulers (cron, at).
 - Creating, editing, enabling, disabling, or stopping a unit, and `reset-failed`.
 - Reading or showing log lines inside Greenlight, and a history of past runs.
-- A setting to turn the failure notifications or the dot off.
+- What turns the failure notifications and the dot off: RTN2, **Shown routines** and **Out of
+  scope**.
 
 ## Plans
 

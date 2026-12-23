@@ -6,7 +6,8 @@ arbitrates the outbox, and `sdp:exec` implements the approved plans as stacked P
 delivery is recorded as stamps in its tracking issue.
 
 Each spec describes one topic as the product stands. A later spec that changes an earlier one's
-rules lists its version in the earlier one's `amended`. Mockups are in [`mockups/`](mockups/).
+rules lists its version in the earlier one's `amended`, or, when it takes over part of a section,
+is named in the earlier one's `replaced-parts`. Mockups are in [`mockups/`](mockups/).
 
 ## Project settings
 
