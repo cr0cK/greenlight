@@ -5,6 +5,13 @@ All notable changes to Greenlight are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html), and release-please writes new
 entries from [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
+## [1.7.0](https://github.com/cr0cK/greenlight/compare/v1.6.0...v1.7.0) (2026-12-23)
+
+
+### Added
+
+* show every routine by default ([#107](https://github.com/cr0cK/greenlight/issues/107)) ([0ff3e06](https://github.com/cr0cK/greenlight/commit/0ff3e06c54ccaaefb14bdf3a7c15570ba0438f00))
+
 ## [1.6.0](https://github.com/cr0cK/greenlight/compare/v1.5.2...v1.6.0) (2026-12-19)
 
 
